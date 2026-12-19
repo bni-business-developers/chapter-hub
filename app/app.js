@@ -20,8 +20,10 @@ const sb = supabase.createClient(HUB.url, HUB.anonKey, { auth: { persistSession:
 let ME = '';
 const showLogin = (msg = '') => { $('#login').hidden = false; $('#lmsg').textContent = msg; $('#lemail').focus(); };
 $('#lf1').onsubmit = async e => { e.preventDefault(); const em = $('#lemail').value.trim().toLowerCase(); $('#lmsg').textContent = 'Sending…';
-  const { error } = await sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: false } });
-  if (error) { $('#lmsg').textContent = /signups|not found|not allowed/i.test(error.message) ? 'That email isn’t set up yet. Ask a chapter owner to add you.' : 'Couldn’t send the code: ' + error.message; return; }
+  const { data: r, error } = await sb.functions.invoke('request-code', { body: { email: em } });
+  const why = (r && r.reason) || (error && error.context && (await error.context.json().catch(() => ({}))).reason);
+  if (!r || !r.ok) { $('#lmsg').textContent = why === 'not_listed' ? 'That email isn’t set up yet. Ask a chapter owner to add you.'
+    : why === 'too_many' ? 'Too many codes asked for. Wait 15 minutes and try again.' : why === 'bad_email' ? 'Check the email address.' : 'Couldn’t send the code. Try again in a minute.'; return; }
   $('#lf1').hidden = true; $('#lf2').hidden = false; $('#lmsg').textContent = 'Code sent. Check your inbox (and junk).'; $('#lcode').focus(); };
 $('#lf2').onsubmit = async e => { e.preventDefault(); const { error } = await sb.auth.verifyOtp({ email: $('#lemail').value.trim().toLowerCase(), token: $('#lcode').value.trim(), type: 'email' });
   if (error) { $('#lmsg').textContent = 'That code didn’t work. Check it or ask for a new one.'; return; } $('#login').hidden = true; boot(); };
