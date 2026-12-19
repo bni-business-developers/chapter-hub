@@ -1,0 +1,14 @@
+#!/bin/bash
+# Copies ONLY the allow-listed files into a clean folder for the public GitHub repo (bni-business-developers/chapter-hub).
+# Guest data, import scripts and photos never leave this Mac / Supabase. Usage: stage_publish.sh <dest>
+set -e; SRC="$(cd "$(dirname "$0")/.." && pwd)"; D="$1"; mkdir -p "$D"
+FILES=(app/index.html app/app.js app/styles.css app/config.js app/assets/r2r-logo-white.png app/assets/r2r-submark.png
+  supabase/001_chapter_hub.sql supabase/002_hardening.sql supabase/003_portal_state.sql supabase/004_photos.sql
+  supabase/functions/send-email/index.ts scripts/sbq.sh scripts/stage_publish.sh README.md)
+for f in "${FILES[@]}"; do mkdir -p "$D/$(dirname "$f")"; cp "$SRC/$f" "$D/$f"; done
+mkdir -p "$D/.github/workflows"; cp "$SRC/deploy/pages.yml" "$D/.github/workflows/pages.yml"
+printf '.DS_Store\n.env\napp/data/\nsupabase/.temp/\n' > "$D/.gitignore"
+# safety net: refuse if anything looks like a secret or a guest email
+if grep -r -n -E "sbp_[A-Za-z0-9]{20}|eyJhbGciOi[A-Za-z0-9._-]{20,}\.[A-Za-z0-9_-]{20,}service_role" "$D" --exclude-dir=.git; then echo "SECRET FOUND - aborting"; exit 1; fi
+grep -r -h -o -i -E "[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]{2,}" "$D" --exclude-dir=.git | sort -u | grep -v -E "^(hello@bnibusinessdevelopers.com.au|you@business.com.au)$" && { echo "UNEXPECTED EMAIL - aborting"; exit 1; } || true
+echo "staged ${#FILES[@]} files to $D"

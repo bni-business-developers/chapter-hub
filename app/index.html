@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Chapter Hub · BNI Business Developers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="bni" aria-label="BNI">BNI</div>
+      <div><div class="brand-t">Chapter Hub</div><div class="kicker">Business Developers</div></div>
+    </div>
+    <nav id="nav" aria-label="Main">
+      <a data-tab="week"><svg><use href="#i-home"/></svg><span>Mission control</span></a>
+      <a data-tab="approvals"><svg><use href="#i-send"/></svg><span>Approve &amp; release</span><b class="count" id="cnt-appr"></b></a>
+      <a data-tab="guests"><svg><use href="#i-users"/></svg><span>Guests</span></a>
+      <a data-tab="followups"><svg><use href="#i-phone"/></svg><span>Follow-up calls</span><b class="count soft" id="cnt-fu"></b></a>
+      <a data-tab="roster"><svg><use href="#i-cal"/></svg><span>Roster</span></a>
+      <div class="nav-sep kicker">Help</div>
+      <a data-tab="how"><svg><use href="#i-book"/></svg><span>How this works</span></a>
+      <a data-tab="settings"><svg><use href="#i-cog"/></svg><span>Settings</span></a>
+    </nav>
+    <div class="awards" aria-label="Chapter awards">
+      <div class="award"><svg><use href="#i-trophy"/></svg><div><b>Chapter of the Year</b><span>2024–25</span></div></div>
+      <div class="award"><svg><use href="#i-medal"/></svg><div><b>Highest retention</b><span>Melbourne East region</span></div></div>
+      <div class="award"><svg><use href="#i-medal"/></svg><div><b>Highest TYFCB</b><span>Thank you for closed business · Melbourne East</span></div></div>
+    </div>
+    <div class="side-foot">
+      <div class="next-meet" id="nextmeet"></div>
+      <div class="me"><div class="av" id="meav"></div><div><div class="me-n" id="mename"></div><div class="kicker" id="merole"></div><a class="signout" id="signout" href="#">Sign out</a></div></div>
+      <div class="built"><span class="kicker">Built by</span><img src="assets/r2r-logo-white.png" alt="Ready to Rank"></div>
+    </div>
+  </aside>
+  <div class="body">
+    <header class="top">
+      <div><div class="kicker" id="crumb"></div><h1 id="title"></h1></div>
+      <div class="top-r">
+        <label class="search"><svg><use href="#i-search"/></svg><input id="qs" type="search" placeholder="Find a guest…" aria-label="Find a guest"></label>
+        <button class="btn" id="tourbtn" style="height:40px">Take the tour</button><span class="proto"><i></i>Live data · sending not switched on yet</span>
+      </div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+    <nav class="tabbar" id="tabbar" aria-label="Main (mobile)">
+      <a data-tab="week"><svg><use href="#i-home"/></svg>Home</a>
+      <a data-tab="approvals"><svg><use href="#i-send"/></svg>Approve<b class="count" id="mcnt-appr"></b></a>
+      <a data-tab="guests"><svg><use href="#i-users"/></svg>Guests</a>
+      <a data-tab="followups"><svg><use href="#i-phone"/></svg>Calls</a>
+      <a data-tab="how"><svg><use href="#i-book"/></svg>Help</a>
+    </nav>
+  </div>
+</div>
+<div id="drawer" class="drawer" aria-hidden="true"><div class="scrim" data-close></div><section class="panel" role="dialog" aria-modal="true"><button class="icon-btn x" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button><div id="dbody"></div></section></div>
+<div id="modal" class="modal" aria-hidden="true"><div class="scrim"></div><div class="mbox" id="mbody" role="dialog" aria-modal="true"></div></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 4h7a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h8z"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="4" height="8" rx="1"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4a2 2 0 0 1-2-2V5h4M18 9h2a2 2 0 0 0 2-2V5h-4M6 3h12v6a6 6 0 0 1-12 0zM9 21h6M12 15v6"/></symbol>
+  <symbol id="i-medal" viewBox="0 0 24 24"><circle cx="12" cy="15" r="6"/><path d="M8.5 10 6 2h4l2 5 2-5h4l-2.5 8"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4a1 1 0 0 1 1-1h12l-2 5 2 5H5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M7 11V6a2 2 0 1 1 4 0v4M11 10V4a2 2 0 1 1 4 0v6M15 10V6a2 2 0 1 1 4 0v8a7 7 0 0 1-7 7h-1a7 7 0 0 1-5.6-2.8L3 14.5a2 2 0 0 1 3.2-2.4L7 13"/></symbol>
+  <symbol id="i-cup" viewBox="0 0 24 24"><path d="M17 8h1a4 4 0 0 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4zM6 2v3M10 2v3M14 2v3"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10a7 7 0 0 1-14 0M12 17v5M8 22h8"/></symbol>
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 8-2 6-6 2 2-6z"/></symbol>
+  <symbol id="i-pack" viewBox="0 0 24 24"><path d="M3 7h18v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 7l2-4h14l2 4M9 11h6"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></symbol>
+ </defs>
+</svg>
+<div class="login" id="login" hidden>
+  <div class="login-card">
+    <div class="bni" aria-label="BNI">BNI</div>
+    <h1>Chapter Hub</h1><p class="kicker">BNI Business Developers</p>
+    <form id="lf1"><label for="lemail">Your email</label><input id="lemail" type="email" autocomplete="email" required placeholder="you@business.com.au"><button class="btn primary" type="submit">Email me a code</button></form>
+    <form id="lf2" hidden><label for="lcode">6-digit code from hello@bnibusinessdevelopers.com.au</label><input id="lcode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="123456"><button class="btn primary" type="submit">Sign in</button><a href="#" id="lback">Use a different email</a></form>
+    <p class="lmsg" id="lmsg" role="status"></p>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

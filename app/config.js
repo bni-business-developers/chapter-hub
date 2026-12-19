@@ -1,0 +1,2 @@
+// Public settings (safe to publish: the anon key only works with Row Level Security, which locks every table to coordinators).
+window.HUB = { url: 'https://powkssnbucaewkjjnvlk.supabase.co', anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBvd2tzc25idWNhZXdrampudmxrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2NzIyNzcsImV4cCI6MjExMzI0ODI3N30.dsZnnJu0G3YqAU1GsQdSQZUJlAhXtXR60AyWnRPe2wg' };
