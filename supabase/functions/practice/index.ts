@@ -8,13 +8,13 @@ const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const reply = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
 export const STEPS = [
-  "Wednesday, a week out: 5 people register in BNI Connect",
-  "Friday: TryBooking check – who hasn't booked?",
-  "Monday: last call for bookings (cut-off COB today)",
-  "Tuesday morning: day-before reminders (venue order goes at 12pm)",
-  "Tuesday afternoon: a late registration, after bookings have closed",
-  "Wednesday: the meeting – attendance is marked",
-  "Thursday: follow-up calls",
+  "Wed 5pm · BNI Connect sync – new registrations, welcomes queued",
+  "Fri 9am · TryBooking check – booking reminders queued",
+  "Mon 9am · TryBooking check – last-call reminders queued",
+  "Tue 9am · Day-before reminders queued",
+  "Tue 5pm · BNI Connect sync – a late registration",
+  "Wed 9am · Attendance from BNI Connect – thank-yous and “we missed you” queued",
+  "Thu 9am · Follow-up call list ready",
 ];
 const PEOPLE = [ // dummy guests only
   { name: "Sarah Nguyen", company: "Nguyen Bookkeeping", profession: "Bookkeeper", type: "Visitor", step: 1 },

@@ -14,7 +14,7 @@ const mem = n => D && D.members && D.members[n];
 const avatar = (n, size = '') => { const m = mem(n); return m && m.photo ? `<div class="avatar mem ${size}" title="${esc(n)} · BNI member"><img src="${esc(m.photo)}" alt=""></div>`
   : `<div class="avatar ${size}" style="background:${AV[[...n].reduce((a, c) => a + c.charCodeAt(0), 0) % AV.length]}">${esc(initials(n))}</div>`; };
 const who = (n, cls = '') => n && n !== '—' ? `<span class="whoc ${cls}">${avatar(n)}${esc(n)}${mem(n) ? ' <span class="bnimem" title="BNI member">BNI</span>' : ''}</span>` : '<span class="s">—</span>';
-const toast = m => { const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = ic('check') + esc(m); document.body.appendChild(t); setTimeout(() => t.remove(), 2800); };
+const toast = m => { const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = ic('check') + esc(m); document.body.appendChild(t); setTimeout(() => t.remove(), Math.max(2800, String(m).length * 60)); };
 const pill = (cls, t) => `<span class="pill ${cls}">${esc(t)}</span>`;
 
 const sb = supabase.createClient(HUB.url, HUB.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -45,9 +45,8 @@ async function boot() {
   const me = mem(ME); $('#meav').innerHTML = me && me.photo ? `<img src="${me.photo}" alt="">` : esc(initials(ME));
   if (PRACTICE) { document.body.classList.add('practice');
     const bar = document.createElement('div'); bar.className = 'practice-bar';
-    bar.innerHTML = `<b>PRACTICE</b><span>Dummy guests only. Every email goes only to ${esc(D.send.test_to || 'you')}.</span><a href="./">Exit practice</a>`;
-    document.body.prepend(bar); $('#modebadge').innerHTML = '<i></i>Practice · emails go only to ' + esc((D.send.test_to || '').split(' ')[0]);
-    PR = (await sb.functions.invoke('practice', { body: { action: 'status' } })).data; }
+    document.body.prepend(bar); $('#modebadge').innerHTML = '<i></i>Test mode · emails go only to ' + esc((D.send.test_to || '').split(' ')[0]);
+    PR = (await sb.functions.invoke('practice', { body: { action: 'status' } })).data; drawBar(); }
   tick(); setInterval(tick, 30000); render();
 }
 async function loadState() {
@@ -113,10 +112,24 @@ function render() {
 }
 
 /* ================= MISSION CONTROL ================= */
+function drawBar() {
+  const bar = $('.practice-bar'); if (!bar) return; const st = PR || { step: 0, steps: [] }, steps = st.steps || [], n = Math.max(0, st.step);
+  const last = n ? steps[n - 1] : 'Start of the week – nothing has run yet', next = steps[n];
+  bar.innerHTML = `<b>TEST MODE</b><span class="pb-txt">Dummy guests · emails only to ${esc((D.send.test_to || 'you').split(' ')[0])} · <span class="pb-when">Last ran: ${esc(last)}</span></span>
+    ${next ? `<button class="pb-btn" id="pbnext">Run next automation: ${esc(next.split(' · ')[0])} ▸</button>` : '<span class="pb-when">Week finished</span>'}
+    <button class="pb-link" id="pbreset">Start again</button><a href="./">Exit</a>`;
+  const run = async (action, btn) => { if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }
+    const { data, error } = await sb.functions.invoke('practice', { body: { action } });
+    if (error || !data || !data.ok) { drawBar(); return toast('That didn’t run. Try again.'); }
+    PR = data; await loadState(); drawBar(); render(); if (data.said) toast(data.said); };
+  $('#pbnext')?.addEventListener('click', e => run('next', e.currentTarget));
+  $('#pbreset').onclick = () => { openModal(`<h3>Start the test week again?</h3><p class="s">This clears the dummy guests and test emails. Real guests are never touched.</p><div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">Start again</button></div>`);
+    $('#mcancel').onclick = closeModal; $('#mgo').onclick = () => { closeModal(); run('reset'); }; };
+}
 function practicePanel() {
   if (!PRACTICE) return '';
   const st = PR || { step: -1, steps: [] }, steps = st.steps || [];
-  if (st.step < 0) return `<div class="card pad practice-card"><h3>Practice run</h3><p class="s">Play out a whole Visitor Host week with dummy guests – registrations, welcomes, reminders, the meeting, thank-yous and follow-up calls. Every email goes only to you.</p><button class="btn primary lg" id="prstart">${ic('bolt')}Start practice</button></div>`;
+  if (st.step < 0) return `<div class="card pad practice-card"><h3>Test mode</h3><p class="s">Play out a whole Visitor Host week with dummy guests – registrations, welcomes, reminders, the meeting, thank-yous and follow-up calls. Every email goes only to you.</p><button class="btn primary lg" id="prstart">${ic('bolt')}Start practice</button></div>`;
   return `<div class="card pad practice-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="margin:0">Practice week · step ${Math.min(st.step, steps.length)} of ${steps.length}</h3>
     <div style="display:flex;gap:8px"><button class="btn" id="prreset">Start again</button>${st.step < steps.length ? `<button class="btn primary" id="prnext">${ic('arrow')}Next step</button>` : ''}</div></div>
     ${st.said ? `<div class="practice-said">${esc(st.said)}</div>` : ''}
@@ -148,7 +161,7 @@ function week() {
   const setup = setupSteps(), sdone = setup.filter(x => x.done).length;
   const tr = D.trend, diff = tr.this_week - tr.last_week;
   const A = D.attention.filter(a => !store.get('dismiss', {})[a.title]);
-  return practicePanel() + `
+  return `
   <div class="awards-m">${$('.awards').innerHTML}</div>
   ${sdone < setup.length ? `<div class="card setup"><div><div class="kicker">Getting started</div><b style="font-size:16px">${sdone} of ${setup.length} done</b></div>
     <ol>${setup.map(x => `<li class="${x.done ? 'done' : ''}" data-setup="${x.go}">${x.done ? ic('check') : ''}${esc(x.t)}</li>`).join('')}</ol>
@@ -190,7 +203,6 @@ function setupSteps() { const s = store.get('setup', {});
   return [{ t: 'Take the tour', go: 'tour', done: store.get('toured', false) }, { t: 'Read How this works', go: 'how', done: !!s.how },
     { t: 'Release your first email', go: 'approvals', done: !!s.released || D.approvals.some(a => ['sent', 'tested'].includes(a.status)) }, { t: 'Log your first call', go: 'followups', done: !!s.called || Object.keys(FU()).length > 0 }]; }
 function wireWeek() {
-  wirePractice();
   $$('[data-setup]').forEach(l => l.onclick = () => l.dataset.setup === 'tour' ? startTour() : go(l.dataset.setup));
   $('#hidesetup')?.addEventListener('click', () => { const s = store.get('setup', {}); s.how = true; store.set('setup', s); s.released = true; s.called = true; store.set('setup', s); store.set('toured', true); render(); });
   $$('[data-att-go]').forEach(b => b.onclick = () => b.dataset.attG ? go('guest/' + b.dataset.attG) : go(b.dataset.attGo));
@@ -391,7 +403,7 @@ function settings() {
     <div class="card set"><h3>People who can log in</h3>${people}${add}</div>
     <div class="card set"><h3>Connections</h3>${C('BNI Connect', true, 'Registrations and attendance')}${C('TryBooking', true, 'Bookings, drinks, dietaries')}
       ${C('Microsoft 365 · hello@', S.mode === 'live', S.mode === 'live' ? 'Sending emails to guests and members' : S.mode === 'test' ? `Test mode: emails go only to ${esc(S.test_to)}` : 'Sending switched off', S.mode === 'live' ? 'Live' : S.mode === 'test' ? 'Test mode' : 'Off')}</div>
-    <div class="card set"><h3>Practice run</h3><p class="s" style="margin-top:0">${PRACTICE ? 'You are in practice now.' : 'Role-play a full week with dummy guests. Emails go only to the test inbox. Real guests are never touched.'}</p>${PRACTICE ? '<a class="btn" href="./">Exit practice</a>' : '<a class="btn primary" href="./?practice=1">Open practice</a>'}</div>
+    <div class="card set"><h3>Test mode</h3><p class="s" style="margin-top:0">${PRACTICE ? 'You are in practice now.' : 'Role-play a full week with dummy guests. Emails go only to the test inbox. Real guests are never touched.'}</p>${PRACTICE ? '<a class="btn" href="./">Exit practice</a>' : '<a class="btn primary" href="./?practice=1">Open test mode</a>'}</div>
     <div class="card set"><h3>Links in emails</h3>${(D.links || []).map(l => `<div style="margin-bottom:10px"><div class="kicker" style="margin-bottom:4px">${esc(l.label)}</div>
       ${owner ? `<div style="display:flex;gap:8px"><input class="inp" style="flex:1" data-link="${esc(l.key)}" value="${esc(l.url)}"><button class="btn" data-savelink="${esc(l.key)}">Save</button></div>` : `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.url.slice(0, 60))}…</a>`}</div>`).join('')}
       <p class="s" style="margin:0">Used in the welcome emails. When the chapter website is live, point these at our meeting video and member directory.</p></div>

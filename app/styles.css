@@ -361,3 +361,8 @@ details[open] summary:after{transform:rotate(45deg)}details p{margin:0;padding:0
 .practice-steps li::before{content:counter(ps);display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--line-2);font-size:12px;font-weight:700;flex:none}
 .practice-steps li.done{color:var(--ink)}.practice-steps li.done svg{width:16px;height:16px;color:#17834A}
 .practice-steps li.now{color:var(--ink);font-weight:700}.practice-steps li.now::before{background:var(--red);color:#fff}
+.practice-bar{flex-wrap:wrap}.practice-bar .pb-when{opacity:.8}
+.practice-bar .pb-btn{background:#25272C;color:#fff;border:0;border-radius:8px;padding:6px 12px;font:inherit;font-weight:700;cursor:pointer}
+.practice-bar .pb-btn:disabled{opacity:.6;cursor:wait}
+.practice-bar .pb-link{background:none;border:0;font:inherit;text-decoration:underline;cursor:pointer;color:#25272C}
+.toast{max-width:min(560px,92vw)}
