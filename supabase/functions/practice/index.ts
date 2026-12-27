@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
     const queue = async (key: string, list: any[], extra: (r: any) => Record<string, string> = () => ({})) => {
       const rows = list.map((r) => { const inv = r.invited_by || ""; const x = { first: r.guests.name.split(" ")[0], meeting_long: longDate(md), trybooking: LINK,
         location_html: LOC.join("<br>"), location_line: LOC.join(", "), maps: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(LOC.join(", ")),
-        inviter_first: inv.split(" ")[0], what_to_expect: link("what_to_expect"), members_directory: link("members_directory"), ...extra(r) };
+        inviter_first: inv.split(" ")[0], inviter_full: inv || "the member", what_to_expect: link("what_to_expect"), members_directory: link("members_directory"), ...extra(r) };
         return { template_key: key, guest_id: r.guest_id, meeting_date: md, to_email: r.guests.email, cc: memEmail(r.invited_by), subject: fill(tpl[key].subject, x), body_html: fill(tpl[key].body_html, x), status: "waiting" }; });
       if (rows.length) await db.from("outbox").upsert(rows, { onConflict: "template_key,to_email,meeting_date", ignoreDuplicates: true }).throwOnError();
       return rows.length;
@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
       const late = n === 5;
       const q = late
         ? await queue("welcome_late", rs, (r) => r.type === "Sub"
-            ? { fee_line: "As you're standing in for a member, there's no fee.", video_line: "" }
+            ? { fee_line: `As you're standing in for ${r.invited_by || "a member"}, there's no fee. Please get their 45-second presentation and any referral requests from them before the meeting.`, video_line: "" }
             : { fee_line: "There is a $45 event fee, payable at the door.", video_line: `<p>Here is a short video on what you can expect from the BNI meeting: <a href="${link("what_to_expect")}">What to Expect at a BNI Meeting - Video</a></p>` })
         : await queue("welcome_visitor", rs.filter((r) => r.type !== "Sub")) + await queue("welcome_sub", rs.filter((r) => r.type === "Sub"));
       said = late ? `Mark registered after bookings closed, so he gets the late welcome: no need to book, give your coffee order at the registration table when you sign in, $45 at the door. ${q} email waits in Approve & release.` : `${ppl.length} registration${ppl.length === 1 ? "" : "s"} came in. ${q} welcome email${q === 1 ? " waits" : "s wait"} in Approve & release – read them, approve, then Release (they go only to you).`;
@@ -102,12 +102,12 @@ Deno.serve(async (req) => {
       for (const r of rs) if (BOOKS[n].includes(r.guests.name)) { await db.from("registrations").update({ booked: true }).eq("id", r.id); r.booked = true; await ev(r.guest_id, "reg", "Booked on TryBooking", "TryBooking (practice)"); }
       const unbooked = rs.filter((r) => !r.booked);
       const q = await queue(n === 2 ? "booking_reminder" : "booking_last_call", unbooked, () => ({ cutoff: "COB Monday" }));
-      said = `${BOOKS[n].join(" and ")} booked on TryBooking. ${q} ${n === 2 ? "booking reminder" : "last-call reminder"}${q === 1 ? "" : "s"} queued for the people still not booked.`;
+      said = `${BOOKS[n].join(" and ")} booked and paid on TryBooking (subs with code SUB-BusDev). ${q} ${n === 2 ? "booking reminder" : "last-call reminder"}${q === 1 ? "" : "s"} queued for the people still not booked.`;
     }
     if (n === 4) {
       const booked = (await regs()).filter((r) => r.booked);
       const q = await queue("day_before", booked, (r) => r.type === "Sub"
-        ? { intro_line: `Who you're representing (${r.invited_by || "the member"})`, sub_line: `<p>You'll be representing ${(r.invited_by || "the member").split(" ")[0]} in the room tomorrow, which is a big help, so thank you!</p>` }
+        ? { intro_line: `Who you're representing (${r.invited_by || "the member"})`, sub_line: `<p>You'll be representing ${(r.invited_by || "the member").split(" ")[0]} in the room tomorrow, which is a big help, so thank you! Don't forget ${(r.invited_by || "the member").split(" ")[0]}'s 45-second presentation and any referral requests.</p>` }
         : { intro_line: `Who invited you (${(r.invited_by || "").split(" ")[0]})`, sub_line: "" });
       said = `${q} day-before reminders queued for everyone booked. (In the real week the venue order also goes to the Mitcham by 12pm today – not in the portal yet.)`;
     }

@@ -66,7 +66,10 @@ const tb = async p => { const r = await fetch('https://api.trybooking.com/au/rep
 async function bookings(eventId, meeting) {
   let ev = await tb(`/event/${eventId}`); ev = Array.isArray(ev) ? ev[0] : ev;
   const s = (ev.sessionList || []).find(x => melDate(x.eventStartDate) === meeting); if (!s) return null;
-  return (await tb(`/bookings?sessionId=${s.id}`)).map(b => ({ email: (b.bookingEmail || '').toLowerCase(), name: `${b.bookingFirstName || ''} ${b.bookingLastName || ''}`.trim().toLowerCase() }));
+  return (await tb(`/bookings?sessionId=${s.id}`)).filter(b => !(b.bookingTickets || []).every(t => t.isVoid) || !(b.bookingTickets || []).length).map(b => { // coupon codes sit on each ticket (appliedDiscountCodes)
+    const codes = [...(b.bookingDiscounts || []).map(d => d.discountCode), ...(b.bookingTickets || []).flatMap(t => t.appliedDiscountCodes || [])].map(c => String(c || '').toLowerCase());
+    return { email: (b.bookingEmail || '').toLowerCase(), name: `${b.bookingFirstName || ''} ${b.bookingLastName || ''}`.trim().toLowerCase(),
+      paid: Number(b.totalAmount || 0) - Number(b.totalRefundedAmount || 0) > 0 || codes.includes('sub-busdev') }; });
 }
 const melDate = iso => { const q = melParts(new Date(iso)); return `${q.year}-${q.month}-${q.day}`; };
 
@@ -102,10 +105,10 @@ try {
     // 2. TryBooking -> booked
     const bk = await bookings(v.event, next.meeting_date);
     const regs = await db(`registrations?select=id,type,invited_by,booked,guest_id,guests(name,email)&meeting_date=eq.${next.meeting_date}`);
-    if (bk) { const em = new Set(bk.map(b => b.email)), nm = new Set(bk.map(b => b.name)); let nb = 0;
+    if (bk) { const ok = bk.filter(b => b.paid), em = new Set(ok.map(b => b.email)), nm = new Set(ok.map(b => b.name)); let nb = 0;
       for (const r of regs) { const is = em.has((r.guests.email || '').toLowerCase()) || nm.has(r.guests.name.toLowerCase());
         if (is !== !!r.booked) { await patch(`registrations?id=eq.${r.id}`, { booked: is }); r.booked = is; nb++; } }
-      sum.push(`TryBooking: ${bk.length} bookings, ${nb} booking changes`);
+      sum.push(`TryBooking: ${bk.length} bookings (${bk.length - ok.length} not paid, so not counted), ${nb} booking changes`);
     } else sum.push('TryBooking: no session for this date yet');
 
     // 3. queue emails (only when the meeting is close; break weeks are never "next")
@@ -120,18 +123,18 @@ try {
     const loc = v.lines, fill = (s, x) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => x[k] ?? '');
     const queue = []; const add = (key, r, extra = {}) => { const e = (r.guests.email || '').toLowerCase(); if (!e || supp.has(e) || had(key, e)) return;
       const first = r.guests.name.split(' ')[0], x = { first, meeting_long: longDate(next.meeting_date), trybooking: v.link, location_html: loc.join('<br>'), location_line: loc.join(', '),
-        maps: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(loc.join(', ')), what_to_expect: LK.what_to_expect || '', members_directory: LK.members_directory || '', ...extra };
+        maps: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(loc.join(', ')), what_to_expect: LK.what_to_expect || '', members_directory: LK.members_directory || '', inviter_full: r.invited_by || 'the member', inviter_first: (r.invited_by || 'the member').split(' ')[0], ...extra };
       queue.push({ template_key: key, guest_id: r.guest_id, meeting_date: next.meeting_date, to_email: e, cc: memEmail(r.invited_by), subject: fill(T[key].subject, x), body_html: fill(T[key].body_html, x), status: 'waiting' }); };
     // after the Monday cut-off (Tuesday or meeting day) = late: no booking, coffee order at the registration table (Jose 27/12)
     const late = d <= 1, haveWelcome = e => ['welcome_visitor', 'welcome_sub', 'welcome_late'].some(k => had(k, e));
     if (d >= 0 && d <= 7) for (const r of regs) { if (haveWelcome((r.guests.email || '').toLowerCase())) continue;
       if (!late) add(r.type === 'Sub' ? 'welcome_sub' : 'welcome_visitor', r);
-      else add('welcome_late', r, r.type === 'Sub' ? { fee_line: "As you're standing in for a member, there's no fee.", video_line: '' }
+      else add('welcome_late', r, r.type === 'Sub' ? { fee_line: `As you're standing in for ${r.invited_by || 'a member'}, there's no fee. Please get their 45-second presentation and any referral requests from them before the meeting.`, video_line: '' }
         : { fee_line: 'There is a $45 event fee, payable at the door.', video_line: `<p>Here is a short video on what you can expect from the BNI meeting: <a href="${LK.what_to_expect || ''}">What to Expect at a BNI Meeting - Video</a></p>` }); }
     if (d > 0 && d <= 6 && (DOW === 'Fri' || DOW === 'Mon')) for (const r of regs) if (!r.booked && (had('welcome_visitor', (r.guests.email || '').toLowerCase()) || had('welcome_sub', (r.guests.email || '').toLowerCase())))
       add(DOW === 'Mon' ? 'booking_last_call' : 'booking_reminder', r, { cutoff: 'COB Monday' }); // Monday = separate key, so Friday's reminder doesn't block it
     if (d === 1) for (const r of regs) if (r.booked) { const inv = r.invited_by || 'the member who invited you';
-      add('day_before', r, r.type === 'Sub' ? { intro_line: `Who you're representing (${inv})`, sub_line: `<p>You'll be representing ${inv.split(' ')[0]} in the room tomorrow, which is a big help, so thank you!</p>` }
+      add('day_before', r, r.type === 'Sub' ? { intro_line: `Who you're representing (${inv})`, sub_line: `<p>You'll be representing ${inv.split(' ')[0]} in the room tomorrow, which is a big help, so thank you! Don't forget ${inv.split(' ')[0]}'s 45-second presentation and any referral requests.</p>` }
         : { intro_line: `Who invited you (${inv.split(' ')[0]})`, sub_line: '' }); }
     if (queue.length) await write('outbox?on_conflict=template_key,to_email,meeting_date', queue, 'resolution=ignore-duplicates,return=minimal');
     sum.push(`${queue.length} emails queued for approval (none sent)` + (DRY ? ": " + JSON.stringify(queue.reduce((a, q) => (a[q.template_key] = (a[q.template_key] || 0) + 1, a), {})) + ", with CC: " + queue.filter(q => q.cc).length : ""));
