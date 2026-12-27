@@ -31,16 +31,20 @@ $('#lback').onclick = e => { e.preventDefault(); $('#lf2').hidden = true; $('#lf
 $('#signout').onclick = async e => { e.preventDefault(); await sb.auth.signOut(); location.reload(); };
 async function boot() {
   const { data: { session } } = await sb.auth.getSession(); if (!session) return showLogin();
-  const m = new URLSearchParams(location.search).get('m');
-  const { data, error } = await sb.rpc('portal_state', m ? { p_meeting: m } : {});
-  if (error || !data || data.denied) { await sb.auth.signOut(); return showLogin('Your email isn’t on the coordinator list. Ask a chapter owner to add you.'); }
-  const paths = Object.values(data.members).map(x => x.photo).filter(Boolean);
-  if (paths.length) { const { data: urls } = await sb.storage.from('member-photos').createSignedUrls(paths, 3600);
-    const U = Object.fromEntries((urls || []).filter(u => u.signedUrl).map(u => [u.path, u.signedUrl])); Object.values(data.members).forEach(x => x.photo = U[x.photo] || ''); }
-  D = data; ME = D.me.name; TITLES.week[0] = 'Week of ' + D.meeting.label.slice(4, 9);
+  if (!(await loadState())) { await sb.auth.signOut(); return showLogin('Your email isn’t on the coordinator list. Ask a chapter owner to add you.'); }
+  ME = D.me.name; TITLES.week[0] = 'Week of ' + D.meeting.label.slice(4, 9);
   $('#mename').textContent = ME; $('#merole').textContent = D.me.role === 'owner' ? 'Owner' : 'Coordinator';
   const me = mem(ME); $('#meav').innerHTML = me && me.photo ? `<img src="${me.photo}" alt="">` : esc(initials(ME));
   tick(); setInterval(tick, 30000); render();
+}
+async function loadState() {
+  const m = new URLSearchParams(location.search).get('m');
+  const { data, error } = await sb.rpc('portal_state', m ? { p_meeting: m } : {});
+  if (error || !data || data.denied) return false;
+  const paths = Object.values(data.members).map(x => x.photo).filter(Boolean);
+  if (paths.length) { const { data: urls } = await sb.storage.from('member-photos').createSignedUrls(paths, 3600);
+    const U = Object.fromEntries((urls || []).filter(u => u.signedUrl).map(u => [u.path, u.signedUrl])); Object.values(data.members).forEach(x => x.photo = U[x.photo] || ''); }
+  D = data; return true;
 }
 boot();
 $$('#nav a, #tabbar a').forEach(a => a.onclick = () => go(a.dataset.tab));
@@ -165,7 +169,7 @@ function approvals() {
         ${st === 'sent' ? pill('ok', 'Sent') : st === 'approved' ? pill('info', 'Approved') : pill('wait', 'Waiting')}</div>`; }).join('')}`).join('')}
     </div>
     <div class="card mailview">
-      <div class="mailhead"><div class="kicker">${esc(a.kind)} · sends ${esc(a.when)}</div><h3>${esc(a.subject)}</h3>
+      <div class="mailhead"><div class="kicker">${esc(a.kind)} · added ${esc(a.when)}</div><h3>${esc(a.subject)}</h3>
         <dl class="meta"><dt>From</dt><dd>BNI Business Developers &lt;hello@bnibusinessdevelopers.com.au&gt;</dd><dt>To</dt><dd>${esc(a.to)}</dd>${a.cc ? `<dt>CC</dt><dd>${esc(a.cc)}</dd>` : ''}</dl>
         ${a.attachment ? `<div class="attach">${ic('clip')}${esc(a.attachment)}</div>` : ''}</div>
       <div class="mailbody">${a.html}</div>
@@ -371,7 +375,25 @@ function wireProfile(name) {
   $$('[data-lf]').forEach(b => b.onclick = () => { logF = b.dataset.lf; render(); });
   $('#nadd').onclick = () => { const t = $('#ntext').value.trim(); if (!t) return $('#ntext').focus(); const k = $('#nkind').value; logEvent(name, k, k === 'call' ? 'Call logged' : k === 'email' ? 'Email logged' : 'Note added', t); render(); toast('Added to the log'); };
   $('#ntext').onkeydown = e => { if (e.key === 'Enter') $('#nadd').click(); };
-  $('#bookbtn').onclick = () => { logEvent(name, 'reg', 'Booked in for the next meeting', 'Registration and welcome email queued for approval'); render(); toast('Booked – welcome email added to Approve & release (prototype)'); };
+  $('#bookbtn').onclick = async () => {
+    const g = D.guests.find(x => x.name === name) || {}, w = D.week.find(x => x.name === name) || {}, email = g.email || w.email;
+    if (!email) return toast('No email address for ' + name + ' – add it before inviting them back.');
+    const { data: nm } = await sb.from('meetings').select('meeting_date').gt('meeting_date', new Date().toISOString().slice(0, 10)).eq('is_break', false).order('meeting_date').limit(1).maybeSingle();
+    if (!nm) return toast('No upcoming meeting is set up yet.');
+    const md = nm.meeting_date, long = new Date(md + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
+    const inv = g.inv && g.inv !== '—' ? g.inv : (w.invited_by || ''), invm = mem(inv), cc = invm && invm.email ? invm.email : '';
+    const { data: t } = await sb.from('templates').select('subject, body_html').eq('key', 'invite_back').single();
+    const fill = s => s.replaceAll('{{first}}', esc(name.split(' ')[0])).replaceAll('{{meeting_long}}', long).replaceAll('{{inviter_first}}', esc(inv ? inv.split(' ')[0] : 'us'));
+    openModal(`<h3>Invite ${esc(name.split(' ')[0])} back to ${esc(long)}?</h3><p class="s">This adds an invite email to <b>Approve &amp; release</b>, to ${esc(email)}${cc ? ', CC ' + esc(inv) : ''}. Nothing is sent until it's approved and released.</p>
+      <div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">${ic('cal')}Add to Approve &amp; release</button></div>`);
+    $('#mcancel').onclick = closeModal;
+    $('#mgo').onclick = async () => {
+      const { error } = await sb.from('outbox').insert({ template_key: 'invite_back', guest_id: g.id || null, meeting_date: md, to_email: email, cc: cc || null, subject: fill(t.subject), body_html: fill(t.body_html), status: 'waiting' });
+      closeModal();
+      if (error) return toast(/duplicate|unique/i.test(error.message) ? name + ' already has an invite waiting for ' + long + '.' : 'Couldn’t add it: ' + error.message);
+      logEvent(name, 'email', 'Invite back to ' + long + ' added for approval', cc ? 'CC ' + inv : '');
+      await loadState(); render(); toast('Invite added to Approve & release.'); };
+  };
 }
 
 /* ================= FIRST-LOGIN TOUR ================= */
