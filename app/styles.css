@@ -345,3 +345,8 @@ details[open] summary:after{transform:rotate(45deg)}details p{margin:0;padding:0
 .login-card #lback{display:block;text-align:center;margin-top:12px;font-size:13px;color:#5A5E66}
 .lmsg{min-height:20px;font-size:13px;color:#5A5E66;margin:12px 0 0}
 .signout{font-size:11px;color:#9aa0a8;text-decoration:underline}
+
+/* settings: add coordinator */
+.inp{height:40px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font:inherit;font-size:14px;background:var(--surface);color:var(--ink);min-width:0}
+.inp:focus{outline:2px solid var(--red);outline-offset:-1px}
+@media (max-width:760px){#addc{grid-template-columns:1fr!important}}

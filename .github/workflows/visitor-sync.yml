@@ -1,0 +1,42 @@
+# Chapter Hub cloud job: pulls BNI Connect + TryBooking into the database and QUEUES emails in Approve & release.
+# It never sends email. Runs 9am, 1pm and 5pm Melbourne time, Monday to Saturday (UTC times below, AEDT).
+# Logs are public (public repo): the job prints counts only.
+name: Visitor sync
+on:
+  schedule:
+    - cron: '0 22 * * 0-5'   # 9am Mon–Sat Melbourne
+    - cron: '0 2,6 * * 1-6'  # 1pm and 5pm Mon–Sat Melbourne
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: 'Dry run (read only, no database writes)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: visitor-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: jobs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node visitor-sync.mjs
+        env:
+          DRY: ${{ inputs.dry && '1' || '' }}
+          SUPABASE_URL: https://powkssnbucaewkjjnvlk.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BNI_CONNECT_USERNAME: ${{ secrets.BNI_CONNECT_USERNAME }}
+          BNI_CONNECT_PASSWORD: ${{ secrets.BNI_CONNECT_PASSWORD }}
+          TRYBOOKING_API_KEY: ${{ secrets.TRYBOOKING_API_KEY }}
+          TRYBOOKING_API_SECRET: ${{ secrets.TRYBOOKING_API_SECRET }}

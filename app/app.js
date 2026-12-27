@@ -1,5 +1,6 @@
 // Chapter Hub – Visitor Host. Data: chapter-hub Supabase (portal_state RPC, RLS = coordinators only).
-// Sign-in: emailed 6-digit code from hello@. Release does NOT send yet (sending switches on in the next build step).
+// Sign-in: emailed 6-digit code from hello@. Release hands emails to the send-outbox function; hub_settings.send_mode decides
+// whether they go nowhere (off), only to the test inbox (test) or to the real people (live).
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ic = (n, cls = '') => `<svg class="${cls}"><use href="#i-${n}"/></svg>`;
@@ -32,6 +33,7 @@ $('#signout').onclick = async e => { e.preventDefault(); await sb.auth.signOut()
 async function boot() {
   const { data: { session } } = await sb.auth.getSession(); if (!session) return showLogin();
   if (!(await loadState())) { await sb.auth.signOut(); return showLogin('Your email isn’t on the coordinator list. Ask a chapter owner to add you.'); }
+  const md = (D.send || {}).mode; $("#modebadge").innerHTML = "<i></i>Live data · " + (md === "live" ? "emails sending" : md === "test" ? "test mode: emails go only to " + esc((D.send.test_to || "").split(" ")[0]) : "sending off");
   ME = D.me.name; TITLES.week[0] = 'Week of ' + D.meeting.label.slice(4, 9);
   $('#mename').textContent = ME; $('#merole').textContent = D.me.role === 'owner' ? 'Owner' : 'Coordinator';
   const me = mem(ME); $('#meav').innerHTML = me && me.photo ? `<img src="${me.photo}" alt="">` : esc(initials(ME));
@@ -69,27 +71,37 @@ function tick() {
   $$('.cd-live').forEach(el => el.innerHTML = cdBoxes());
 }
 const cdBoxes = () => [['d', 'Days'], ['h', 'Hours'], ['m', 'Mins']].map(([k, l]) => `<div class="cd-box"><b>${String(D._cd[k]).padStart(2, '0')}</b><small>${l}</small></div>`).join('');
-const apprState = () => store.get('appr', {});
-const status = a => apprState()[a.id] || a.status;
-const pending = () => D.approvals.filter(a => status(a) !== 'sent');
+const status = a => a.status;
+const OPEN = ['waiting', 'approved', 'held', 'failed', 'released', 'sending'];
+const pending = () => D.approvals.filter(a => OPEN.includes(a.status));
+const approvable = a => ['waiting', 'held', 'failed', 'tested'].includes(a.status);
+const FU = () => D.fu || (D.fu = {});
+async function setStatus(ids, st) {
+  ids = ids.map(String); if (!ids.length) return;
+  const patch = st === 'approved' ? { status: st, approved_by: ME, approved_at: new Date().toISOString(), error: null } : { status: st };
+  const { error } = await sb.from('outbox').update(patch).in('id', ids.map(Number));
+  if (error) return toast('Couldn’t save: ' + error.message);
+  D.approvals.forEach(a => { if (ids.includes(a.id)) a.status = st; }); render(); }
+const stPill = st => ({ sent: pill('ok', 'Sent'), tested: pill('info', 'Test sent'), approved: pill('info', 'Approved'), released: pill('info', 'Releasing'),
+  sending: pill('info', 'Sending'), failed: pill('no', 'Failed'), held: pill('wait', 'Held') })[st] || pill('wait', 'Waiting');
 
 function render() {
   if (!D) return;
   const base = tab.startsWith('guest/') ? 'guests' : tab;
   $$('#nav a, #tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === base));
   $('#cnt-appr').textContent = $('#mcnt-appr').textContent = pending().length || '';
-  const f = store.get('fu', {}); $('#cnt-fu').textContent = D.followups.filter(g => !(f[g.name] || {}).called).length || '';
+  const f = FU(); $('#cnt-fu').textContent = D.followups.filter(g => !(f[g.name] || {}).called).length || '';
   if (tab.startsWith('guest/')) { const n = tab.slice(6); $('#crumb').textContent = 'Guest profile'; $('#title').textContent = n;
     $('#main').innerHTML = `<div class="fade">${profile(n)}</div>`; wireProfile(n); return; }
   const [k, t] = TITLES[tab] || TITLES.week; $('#crumb').textContent = k; $('#title').textContent = t;
   $('#main').innerHTML = `<div class="fade">${({ week, approvals, guests, followups, roster, how, settings })[tab] ? ({ week, approvals, guests, followups, roster, how, settings })[tab]() : week()}</div>`;
-  ({ week: wireWeek, approvals: D.approvals.length ? wireApprovals : null, guests: wireGuests, followups: wireFollowups, roster: wireRoster })[tab]?.();
+  ({ week: wireWeek, approvals: D.approvals.length ? wireApprovals : null, guests: wireGuests, followups: wireFollowups, roster: wireRoster, settings: wireSettings })[tab]?.();
   if (!store.get('toured', false) && tab === 'week') { store.set('toured', true); setTimeout(startTour, 700); }
 }
 
 /* ================= MISSION CONTROL ================= */
 function week() {
-  const w = D.week, booked = w.filter(x => x.booked).length, p = pending().length, f = store.get('fu', {});
+  const w = D.week, booked = w.filter(x => x.booked).length, p = pending().length, f = FU();
   const called = D.followups.filter(g => (f[g.name] || {}).called).length;
   const checks = [w.every(x => x.welcome === 'sent'), p === 0, booked === w.length, called >= D.followups.length / 2];
   const pct = Math.round(checks.filter(Boolean).length / checks.length * 100), C = 2 * Math.PI * 26;
@@ -141,12 +153,12 @@ function week() {
   </div>`;
 }
 const kpi = (i, l, n, sub, frac) => `<div class="card kpi"><div class="top-row"><span class="kicker">${l}</span><span class="ic">${ic(i)}</span></div><div class="n">${n}</div><div class="s">${sub}</div>${frac !== undefined ? `<div class="bar"><i style="width:${Math.round(frac * 100)}%"></i></div>` : ''}</div>`;
-function setupSteps() { const s = store.get('setup', {}), a = apprState();
+function setupSteps() { const s = store.get('setup', {});
   return [{ t: 'Take the tour', go: 'tour', done: store.get('toured', false) }, { t: 'Read How this works', go: 'how', done: !!s.how },
-    { t: 'Release your first email', go: 'approvals', done: Object.values(a).includes('sent') }, { t: 'Log your first call', go: 'followups', done: Object.keys(store.get('fu', {})).length > 0 }]; }
+    { t: 'Release your first email', go: 'approvals', done: !!s.released || D.approvals.some(a => ['sent', 'tested'].includes(a.status)) }, { t: 'Log your first call', go: 'followups', done: !!s.called || Object.keys(FU()).length > 0 }]; }
 function wireWeek() {
   $$('[data-setup]').forEach(l => l.onclick = () => l.dataset.setup === 'tour' ? startTour() : go(l.dataset.setup));
-  $('#hidesetup')?.addEventListener('click', () => { const s = store.get('setup', {}); s.how = true; store.set('setup', s); store.set('toured', true); store.set('fu', Object.assign({ _: {} }, store.get('fu', {}))); render(); });
+  $('#hidesetup')?.addEventListener('click', () => { const s = store.get('setup', {}); s.how = true; store.set('setup', s); s.released = true; s.called = true; store.set('setup', s); store.set('toured', true); render(); });
   $$('[data-att-go]').forEach(b => b.onclick = () => b.dataset.attG ? go('guest/' + b.dataset.attG) : go(b.dataset.attGo));
   $$('[data-dismiss]').forEach(b => b.onclick = () => { const d = store.get('dismiss', {}); d[b.dataset.dismiss] = 1; store.set('dismiss', d); render(); });
   $$('.person').forEach(r => r.onclick = () => go('guest/' + r.dataset.g));
@@ -157,60 +169,66 @@ function approvals() {
   if (!D.approvals.length) return `<div class="card" style="padding:40px;text-align:center"><h3>Nothing waiting</h3><p class="s">When an email is ready (welcome, booking reminder, venue order), it appears here for you to approve. Nothing sends until you press Release.</p></div>`;
   const groups = {}; D.approvals.forEach(a => (groups[a.kind] = groups[a.kind] || []).push(a));
   if (!sel || !D.approvals.find(a => a.id === sel)) sel = (pending()[0] || D.approvals[0]).id;
-  const a = D.approvals.find(x => x.id === sel), ap = D.approvals.filter(x => status(x) === 'approved').length, wait = D.approvals.filter(x => status(x) === 'waiting').length;
-  return `
+  const S = D.send || { mode: 'off' }, banner = S.mode === 'live' ? '' : `<div class="card pad" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;border-left:4px solid #E0B400">${ic('alert')}<div><b>${S.mode === 'test' ? 'Test mode' : 'Sending is switched off'}.</b> <span class="s">${S.mode === 'test' ? `Released emails go <b>only to ${esc(S.test_to || 'the test inbox')}</b>, marked [TEST]. Nobody else receives anything.` : 'Released emails wait here and nothing leaves hello@.'}</span></div></div>`;
+  const a = D.approvals.find(x => x.id === sel), ap = D.approvals.filter(x => status(x) === 'approved').length, wait = D.approvals.filter(approvable).length;
+  return banner + `
   <div class="inbox">
     <div class="card qlist">${Object.entries(groups).map(([k, list]) => `
       <div class="qgroup"><div><b style="font-size:14px">${esc(k)}</b><div class="kicker">${esc(list[0].when)}</div></div>
         <button class="btn" style="height:30px;padding:0 10px;font-size:12.5px" data-appgrp="${esc(k)}">Approve ${list.length}</button></div>
       ${list.map(m => { const st = status(m); return `<div class="qitem ${m.id === sel ? 'sel' : ''} ${st === 'sent' ? 'sent' : ''}" data-id="${esc(m.id)}">
-        <input type="checkbox" class="cb" data-cb="${esc(m.id)}" ${st !== 'waiting' ? 'checked' : ''} ${st === 'sent' ? 'disabled' : ''} aria-label="Approve email to ${esc(m.person)}">
+        <input type="checkbox" class="cb" data-cb="${esc(m.id)}" ${st === 'approved' ? 'checked' : ''} ${['sent', 'released', 'sending'].includes(st) ? 'disabled' : ''} aria-label="Approve email to ${esc(m.person)}">
         <div style="min-width:0;display:flex;gap:10px;align-items:center">${m.kind === 'Roster reminder' ? avatar(m.person) : ''}<div style="min-width:0"><b>${esc(m.person)}</b><span>${esc(m.subject)}</span></div></div>
-        ${st === 'sent' ? pill('ok', 'Sent') : st === 'approved' ? pill('info', 'Approved') : pill('wait', 'Waiting')}</div>`; }).join('')}`).join('')}
+        ${stPill(st)}</div>`; }).join('')}`).join('')}
     </div>
     <div class="card mailview">
       <div class="mailhead"><div class="kicker">${esc(a.kind)} · added ${esc(a.when)}</div><h3>${esc(a.subject)}</h3>
         <dl class="meta"><dt>From</dt><dd>BNI Business Developers &lt;hello@bnibusinessdevelopers.com.au&gt;</dd><dt>To</dt><dd>${esc(a.to)}</dd>${a.cc ? `<dt>CC</dt><dd>${esc(a.cc)}</dd>` : ''}</dl>
+        ${a.status === 'failed' && a.error ? `<div class="s" style="color:#CF2030;margin-top:8px">Didn’t send: ${esc(a.error)}</div>` : ''}
         ${a.attachment ? `<div class="attach">${ic('clip')}${esc(a.attachment)}</div>` : ''}</div>
       <div class="mailbody">${a.html}</div>
       <div class="pad" style="border-top:1px solid var(--line);display:flex;gap:10px;justify-content:flex-end">
-        <button class="btn">Edit this email</button>
-        ${status(a) === 'waiting' ? `<button class="btn primary" data-approve="${esc(a.id)}">${ic('check')}Approve</button>` : status(a) === 'approved' ? `<button class="btn" data-unapprove="${esc(a.id)}">Undo approval</button>` : pill('ok', 'Sent')}
+                ${approvable(a) ? `<button class="btn primary" data-approve="${esc(a.id)}">${ic('check')}${a.status === 'tested' ? 'Approve again' : 'Approve'}</button>` : status(a) === 'approved' ? `<button class="btn" data-unapprove="${esc(a.id)}">Undo approval</button>` : stPill(a.status)}
       </div>
     </div>
   </div>
   <p class="s noprint" style="margin:10px 2px 0">On your phone: swipe an email right to approve it, tap it to read it.</p>
-  <div class="release-bar"><div><b>${ap} approved</b> <span class="s">· ${wait} still waiting · ${D.approvals.length - ap - wait} sent</span></div>
+  <div class="release-bar"><div><b>${ap} approved</b> <span class="s">· ${wait} still waiting · ${D.approvals.filter(x => ['sent', 'tested'].includes(x.status)).length} ${S.mode === 'live' ? 'sent' : 'test-sent'}</span></div>
     <div style="display:flex;gap:8px"><button class="btn ghost" id="appall" ${wait ? '' : 'disabled'}>Approve all</button>
     <button class="btn primary lg" id="release" ${ap ? '' : 'disabled'}>${ic('send')}Release ${ap} email${ap === 1 ? '' : 's'}</button></div></div>`;
 }
 function wireApprovals() {
-  const s = apprState(), save = () => { store.set('appr', s); render(); };
-  const mobile = matchMedia('(max-width:760px)').matches;
+  const mobile = matchMedia('(max-width:760px)').matches, byId = id => D.approvals.find(x => x.id === id);
   $$('.qitem').forEach(r => {
-    r.onclick = e => { if (e.target.classList.contains('cb')) return; sel = r.dataset.id; if (mobile) { const m = D.approvals.find(x => x.id === sel);
+    r.onclick = e => { if (e.target.classList.contains('cb')) return; sel = r.dataset.id; if (mobile) { const m = byId(sel);
       openDrawer(`<div class="kicker">${esc(m.kind)} · ${esc(m.when)}</div><h2 style="margin:6px 0 12px;font-size:19px">${esc(m.subject)}</h2><dl class="meta"><dt>To</dt><dd>${esc(m.to)}</dd>${m.cc ? `<dt>CC</dt><dd>${esc(m.cc)}</dd>` : ''}</dl><div class="mailbody" style="padding:16px 0;max-height:none">${m.html}</div>
-      ${status(m) === 'waiting' ? `<button class="btn primary lg" style="width:100%;justify-content:center" id="mapp">${ic('check')}Approve</button>` : ''}`);
-      $('#mapp')?.addEventListener('click', () => { s[m.id] = 'approved'; store.set('appr', s); closeDrawer(); render(); toast('Approved'); }); } else render(); };
+      ${approvable(m) ? `<button class="btn primary lg" style="width:100%;justify-content:center" id="mapp">${ic('check')}Approve</button>` : ''}`);
+      $('#mapp')?.addEventListener('click', async () => { closeDrawer(); await setStatus([m.id], 'approved'); toast('Approved'); }); } else render(); };
     let x0 = null, dx = 0;
     r.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; dx = 0; r.classList.add('swiping'); }, { passive: true });
     r.addEventListener('touchmove', e => { if (x0 === null) return; dx = Math.max(0, e.touches[0].clientX - x0); r.style.transform = `translateX(${Math.min(dx, 120)}px)`; r.classList.toggle('swiped', dx > 80); }, { passive: true });
-    r.addEventListener('touchend', () => { r.classList.remove('swiping'); r.style.transform = ''; if (dx > 80 && status(D.approvals.find(x => x.id === r.dataset.id)) === 'waiting') { s[r.dataset.id] = 'approved'; save(); toast('Approved – swipe more or press Release'); } x0 = null; });
+    r.addEventListener('touchend', async () => { r.classList.remove('swiping'); r.style.transform = ''; if (dx > 80 && approvable(byId(r.dataset.id))) { await setStatus([r.dataset.id], 'approved'); toast('Approved – swipe more or press Release'); } x0 = null; });
   });
-  $$('[data-cb]').forEach(c => c.onchange = () => { s[c.dataset.cb] = c.checked ? 'approved' : 'waiting'; save(); });
-  $$('[data-approve]').forEach(b => b.onclick = () => { s[b.dataset.approve] = 'approved'; const nx = D.approvals.find(x => (s[x.id] || x.status) === 'waiting'); if (nx) sel = nx.id; save(); });
-  $$('[data-unapprove]').forEach(b => b.onclick = () => { s[b.dataset.unapprove] = 'waiting'; save(); });
-  $$('[data-appgrp]').forEach(b => b.onclick = () => { D.approvals.filter(x => x.kind === b.dataset.appgrp && (s[x.id] || x.status) === 'waiting').forEach(x => s[x.id] = 'approved'); save(); });
-  $('#appall').onclick = () => { D.approvals.forEach(x => { if ((s[x.id] || x.status) === 'waiting') s[x.id] = 'approved'; }); save(); };
+  $$('[data-cb]').forEach(c => c.onchange = () => setStatus([c.dataset.cb], c.checked ? 'approved' : 'waiting'));
+  $$('[data-approve]').forEach(b => b.onclick = async () => { const nx = D.approvals.find(x => x.id !== b.dataset.approve && approvable(x)); await setStatus([b.dataset.approve], 'approved'); if (nx) { sel = nx.id; render(); } });
+  $$('[data-unapprove]').forEach(b => b.onclick = () => setStatus([b.dataset.unapprove], 'waiting'));
+  $$('[data-appgrp]').forEach(b => b.onclick = () => setStatus(D.approvals.filter(x => x.kind === b.dataset.appgrp && approvable(x)).map(x => x.id), 'approved'));
+  $('#appall').onclick = () => setStatus(D.approvals.filter(approvable).map(x => x.id), 'approved');
   $('#release').onclick = () => {
-    const list = D.approvals.filter(x => s[x.id] === 'approved'), kinds = [...new Set(list.map(x => x.kind))];
-    openModal(`<h3>Release ${list.length} emails?</h3><p class="s">They go out from hello@bnibusinessdevelopers.com.au straight away: ${esc(kinds.join(', '))}.</p>
+    const list = D.approvals.filter(x => x.status === 'approved'), kinds = [...new Set(list.map(x => x.kind))], S = D.send || { mode: 'off' };
+    const where = S.mode === 'live' ? 'They go out from hello@bnibusinessdevelopers.com.au straight away (8am–7pm Mon–Sat; outside those hours they wait)'
+      : S.mode === 'test' ? `<b>Test mode:</b> they go only to ${esc(S.test_to || 'the test inbox')}, marked [TEST]. Nobody else receives anything` : '<b>Sending is switched off:</b> they wait and nothing leaves hello@';
+    openModal(`<h3>Release ${list.length} email${list.length === 1 ? '' : 's'}?</h3><p class="s">${where}: ${esc(kinds.join(', '))}.</p>
       <div class="sending" id="sendbar" hidden><i></i></div><div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">${ic('send')}Yes, release</button></div>`);
     $('#mcancel').onclick = closeModal;
-    $('#mgo').onclick = () => { $('#sendbar').hidden = false; requestAnimationFrame(() => $('#sendbar i').style.width = '100%');
-      sb.from('outbox').update({ status: 'approved', approved_by: ME, approved_at: new Date().toISOString() }).in('id', list.map(x => Number(x.id))).then(({ error }) => {
-        closeModal(); if (error) return toast('Couldn’t save: ' + error.message);
-        list.forEach(x => s[x.id] = 'approved'); store.set('appr', s); render(); toast(`${list.length} approved. Sending from hello@ switches on in the next build step – nothing has gone out.`); }); };
+    $('#mgo').onclick = async () => { $('#mgo').disabled = true; $('#sendbar').hidden = false; requestAnimationFrame(() => $('#sendbar i').style.width = '100%');
+      const { error } = await sb.from('outbox').update({ status: 'released', released_by: ME, released_at: new Date().toISOString() }).in('id', list.map(x => Number(x.id))).eq('status', 'approved');
+      if (error) { closeModal(); return toast('Couldn’t release: ' + error.message); }
+      const { data: r, error: e2 } = await sb.functions.invoke('send-outbox', { body: {} });
+      closeModal(); await loadState(); render();
+      if (e2 || !r) return toast('Released, but the sender didn’t answer. They’ll show as Releasing – try Release again later.');
+      toast(r.note ? r.note : r.mode === 'test' ? `${r.sent} test email${r.sent === 1 ? '' : 's'} sent to ${D.send.test_to || 'the test inbox'}${r.failed ? `, ${r.failed} failed` : ''}.`
+        : `${r.sent} sent${r.failed ? `, ${r.failed} failed` : ''}${r.held ? `, ${r.held} held (do-not-email list)` : ''}.`); };
   };
 }
 
@@ -235,7 +253,7 @@ function wireGuests() {
   $$('[data-g]').forEach(r => r.onclick = () => go('guest/' + r.dataset.g));
 }
 function guestDrawer(name) {
-  const g = D.guests.find(x => x.name === name) || {}, w = D.week.find(x => x.name === name), fu = store.get('fu', {})[name] || {};
+  const g = D.guests.find(x => x.name === name) || {}, w = D.week.find(x => x.name === name), fu = FU()[name] || {};
   const reg = !!w, att = !reg && !['No-show', "Can't join"].includes(g.stage);
   const steps = [['Registered in BNI Connect', true], ['Welcome email', reg ? w.welcome === 'sent' : true], ['Booked on TryBooking', reg ? w.booked : att], ['Tuesday reminder', !reg],
     ['Came to the meeting', att], ['Thank-you email', att], ['Follow-up call', !!fu.called], [g.stage === 'Applied' ? 'Applied to join' : 'Decision', ['Applied', 'Joined', 'Not interested'].includes(g.stage)]];
@@ -248,7 +266,7 @@ function guestDrawer(name) {
 
 /* ================= FOLLOW-UP CALLS ================= */
 function followups() {
-  const f = store.get('fu', {}), done = D.followups.filter(g => (f[g.name] || {}).called).length, n = D.followups.length;
+  const f = FU(), done = D.followups.filter(g => (f[g.name] || {}).called).length, n = D.followups.length;
   const grp = { Applied: 'Priority – has applied', 'Follow-up': 'Visited – call to book back in', 'No-show': 'Registered but didn’t show' };
   let lastG = '';
   return `
@@ -262,11 +280,17 @@ function followups() {
     <textarea class="note" rows="1" data-n="${esc(g.name)}" placeholder="Add a note – what did they say?">${esc(x.note || '')}</textarea></div>`; }).join('')}</div>`;
 }
 function wireFollowups() {
-  const f = store.get('fu', {}), save = () => store.set('fu', f);
+  const f = FU();
+  const save = async name => { const g = D.followups.find(x => x.name === name) || D.guests.find(x => x.name === name); if (!g || !g.id) return toast('Couldn’t save: guest not found');
+    const r = f[name]; r.by = ME;
+    const { error } = await sb.from('followups').upsert({ guest_id: g.id, list_date: D.meeting.date, called: !!r.called, interested: !!r.interested, not_interested: !!r.not,
+      left_message: !!r.left, note: r.note || null, by_coordinator: ME, updated_at: new Date().toISOString() }, { onConflict: 'guest_id,list_date' });
+    if (error) toast('Couldn’t save to the database: ' + error.message); };
   $$('.out').forEach(b => b.onclick = () => { const r = f[b.dataset.n] = f[b.dataset.n] || {}; r[b.dataset.k] = !r[b.dataset.k];
     if (r[b.dataset.k]) logEvent(b.dataset.n, 'call', ({ called: 'Called', interested: 'Called – interested', not: 'Called – not interested', left: 'Called – left a message' })[b.dataset.k]);
-    if (['interested', 'not', 'left'].includes(b.dataset.k) && r[b.dataset.k]) r.called = true; if (b.dataset.k === 'interested' && r.interested) r.not = false; if (b.dataset.k === 'not' && r.not) r.interested = false; save(); render(); });
-  $$('.note').forEach(t => t.onchange = () => { (f[t.dataset.n] = f[t.dataset.n] || {}).note = t.value; save(); if (t.value.trim()) logEvent(t.dataset.n, 'note', 'Call note added', t.value.trim()); });
+    if (['interested', 'not', 'left'].includes(b.dataset.k) && r[b.dataset.k]) r.called = true; if (b.dataset.k === 'interested' && r.interested) r.not = false; if (b.dataset.k === 'not' && r.not) r.interested = false;
+    save(b.dataset.n); render(); });
+  $$('.note').forEach(t => t.onchange = () => { (f[t.dataset.n] = f[t.dataset.n] || {}).note = t.value; save(t.dataset.n); if (t.value.trim()) logEvent(t.dataset.n, 'note', 'Call note added', t.value.trim()); });
 }
 
 /* ================= ROSTER ================= */
@@ -320,15 +344,36 @@ function how() { const st = store.get('setup', {}); if (!st.how) { st.how = true
 
 /* ================= SETTINGS ================= */
 function settings() {
-  const C = (n, ok, d) => `<div class="conn"><div><b>${n}</b><div class="s">${d}</div></div>${ok ? pill('ok', 'Connected') : pill('wait', 'Set-up needed')}</div>`;
+  const C = (n, ok, d, lbl) => `<div class="conn"><div><b>${n}</b><div class="s">${d}</div></div>${ok ? pill('ok', lbl || 'Connected') : pill('wait', lbl || 'Set-up needed')}</div>`;
+  const owner = D.me.role === 'owner', S = D.send || { mode: 'off' };
+  const people = (D.coordinators || []).map(c => `<div class="conn"><div style="display:flex;gap:10px;align-items:center">${avatar(c.name)}<div><b>${esc(c.name)}</b><div class="s">${c.role === 'owner' ? 'Owner' : c.role === 'viewer' ? 'Viewer' : 'Coordinator'} · ${esc(c.email)}</div></div></div>
+    ${owner && c.email !== D.me.email ? `<button class="btn" style="height:30px;padding:0 10px;font-size:12.5px" data-rmc="${esc(c.email)}">Remove</button>` : pill('ok', c.email === D.me.email ? 'You' : 'Active')}</div>`).join('');
+  const add = owner ? `<form id="addc" style="display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;margin-top:12px">
+      <input class="inp" id="cname" placeholder="Full name" required><input class="inp" id="cemail" type="email" placeholder="Email address" required>
+      <select class="inp" id="crole"><option value="coordinator">Coordinator</option><option value="owner">Owner</option></select>
+      <button class="btn primary" type="submit">${ic('plus')}Add</button></form>
+      <p class="s">They sign in with a code emailed to that address. No passwords, no invite email is sent.</p>` : '<p class="s">Only an owner can add or remove people.</p>';
   return `<div class="grid g2">
-    <div class="card set"><h3>People who can log in</h3><div class="conn"><div style="display:flex;gap:10px;align-items:center">${avatar('Andrew Ottewill')}<div><b>Andrew Ottewill</b><div class="s">Coordinator</div></div></div>${pill('ok', 'Active')}</div>
-      <div class="conn"><div style="display:flex;gap:10px;align-items:center"><div class="avatar" style="background:#C9CCD1">?</div><div><b>Second coordinator</b><div class="s">To be named</div></div></div>${pill('wait', 'Invite')}</div><p class="s">Sign-in is a code emailed to you. No passwords.</p></div>
-    <div class="card set"><h3>Connections</h3>${C('BNI Connect', true, 'Registrations and attendance')}${C('TryBooking', true, 'Bookings, drinks, dietaries')}${C('Microsoft 365 · hello@', false, 'Sending emails – waiting on the chapter admin')}</div>
+    <div class="card set"><h3>People who can log in</h3>${people}${add}</div>
+    <div class="card set"><h3>Connections</h3>${C('BNI Connect', true, 'Registrations and attendance')}${C('TryBooking', true, 'Bookings, drinks, dietaries')}
+      ${C('Microsoft 365 · hello@', S.mode === 'live', S.mode === 'live' ? 'Sending emails to guests and members' : S.mode === 'test' ? `Test mode: emails go only to ${esc(S.test_to)}` : 'Sending switched off', S.mode === 'live' ? 'Live' : S.mode === 'test' ? 'Test mode' : 'Off')}</div>
     <div class="card set"><h3>Venue</h3><div>${esc(D.meeting.venue.join(', '))}</div><div class="s" style="margin-top:6px">Booking link ${esc(D.meeting.trybooking)} · venue order Tuesday 12pm</div></div>
-    <div class="card set"><h3>Meeting dates</h3><div>Last meeting of 2026: <b>Wed 16/12</b></div><div class="s" style="margin-top:6px">Christmas break from 19/12 · restart date to be confirmed. No emails go out in break weeks.</div></div>
-    <div class="card set" style="grid-column:1/-1"><h3>Email templates</h3><div class="chips">${['Welcome – visitor', 'Welcome – sub', 'Booking reminder', 'Day-before reminder', 'Roster reminder', 'Venue order', 'Thank-you – visitor', 'Thank-you – sub', 'We missed you', 'Follow-up list'].map(t => `<span class="chip">${t}</span>`).join('')}</div><p class="s">All emails send from hello@bnibusinessdevelopers.com.au, signed “Visitor Host Team”. Edit a template once and every future email uses it.</p></div>
+    <div class="card set"><h3>Meeting dates</h3><div>Next meeting: <b>${esc(D.meeting.label)}</b></div><div class="s" style="margin-top:6px">No emails go out in break weeks.</div></div>
+    <div class="card set" style="grid-column:1/-1"><h3>Email templates</h3><div class="chips">${['Welcome – visitor', 'Welcome – sub', 'Booking reminder', 'Day-before reminder', 'Invite back'].map(t => `<span class="chip">${t}</span>`).join('')}</div><p class="s">All emails send from hello@bnibusinessdevelopers.com.au, signed “Visitor Host Team”.</p></div>
   </div>`;
+}
+function wireSettings() {
+  $('#addc')?.addEventListener('submit', async e => { e.preventDefault();
+    const name = $('#cname').value.trim(), email = $('#cemail').value.trim().toLowerCase(), role = $('#crole').value;
+    if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Check the name and email.');
+    const { error } = await sb.from('coordinators').insert({ name, email, role, modules: ['visitors'] });
+    if (error) return toast(error.code === '23505' ? 'That email is already on the list.' : 'Couldn’t add: ' + error.message);
+    await loadState(); render(); toast(`${name} added. They can sign in now.`); });
+  $$('[data-rmc]').forEach(b => b.onclick = () => { const c = D.coordinators.find(x => x.email === b.dataset.rmc);
+    openModal(`<h3>Remove ${esc(c.name)}?</h3><p class="s">They lose access straight away. You can add them back any time.</p><div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">Remove</button></div>`);
+    $('#mcancel').onclick = closeModal;
+    $('#mgo').onclick = async () => { const { error } = await sb.from('coordinators').delete().eq('email', c.email); closeModal();
+      if (error) return toast('Couldn’t remove: ' + error.message); await loadState(); render(); toast(`${c.name} removed.`); }; });
 }
 
 /* ================= JOURNEY LOG + GUEST PROFILE ================= */
@@ -363,7 +408,7 @@ function profile(name) {
     </div></div>`;
 }
 function journey(name, g, w) {
-  const ev = allEvents(name), has = k => ev.some(e => e.kind === k), reg = !!w, f = store.get('fu', {})[name] || {};
+  const ev = allEvents(name), has = k => ev.some(e => e.kind === k), reg = !!w, f = FU()[name] || {};
   const sent = ev.some(e => e.kind === 'email' && /sent|resent/i.test(e.title) && !/not sent/i.test(e.title));
   const steps = reg ? [['Registered for ' + D.meeting.label.slice(4, 9), true], ['Welcome sent', sent], ['Booked on TryBooking', w.booked], ['At the meeting', false], ['Followed up', false], ['Decision', false]]
     : [['Registered', true], ['Welcome sent', sent || has('visit')], ['Booked', has('visit')], ['Came to a meeting', has('visit')], ['Followed up', has('call') || !!f.called],

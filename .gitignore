@@ -2,3 +2,4 @@
 .env
 app/data/
 supabase/.temp/
+jobs/node_modules/

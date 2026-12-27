@@ -24,7 +24,12 @@ Deno.serve(async (req) => {
     const { count } = await db.from("login_requests").select("id", { count: "exact", head: true }).eq("email", email).gte("at", since);
     if ((count ?? 0) >= 5) return reply({ ok: false, reason: "too_many" }, 429);
     await db.from("login_requests").insert({ email });
-    const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email });
+    let { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email });
+    if (error || !data?.properties?.email_otp) {
+      // coordinator added in Settings but has never signed in: create their login, then try again
+      await db.auth.admin.createUser({ email, email_confirm: true });
+      ({ data, error } = await db.auth.admin.generateLink({ type: "magiclink", email }));
+    }
     if (error || !data?.properties?.email_otp) throw new Error("generateLink " + (error?.message ?? "no otp"));
     const code = data.properties.email_otp;
     const html = `<p>Hi,</p><p>Your sign-in code for the BNI Business Developers Chapter Hub is:</p>

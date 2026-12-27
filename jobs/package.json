@@ -1,0 +1,1 @@
+{ "name": "chapter-hub-jobs", "private": true, "type": "module", "dependencies": { "playwright": "1.47.2" } }
