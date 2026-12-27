@@ -116,12 +116,18 @@ try {
     const supp = new Set((await db('suppression?select=email')).map(s => s.email.toLowerCase()));
     const have = await db(`outbox?select=template_key,to_email&meeting_date=eq.${next.meeting_date}`);
     const had = (k, e) => have.some(o => o.template_key === k && o.to_email.toLowerCase() === e);
+    const LK = Object.fromEntries((await db('site_links?select=key,url')).map(x => [x.key, x.url])); // what_to_expect, members_directory (website later)
     const loc = v.lines, fill = (s, x) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => x[k] ?? '');
     const queue = []; const add = (key, r, extra = {}) => { const e = (r.guests.email || '').toLowerCase(); if (!e || supp.has(e) || had(key, e)) return;
       const first = r.guests.name.split(' ')[0], x = { first, meeting_long: longDate(next.meeting_date), trybooking: v.link, location_html: loc.join('<br>'), location_line: loc.join(', '),
-        maps: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(loc.join(', ')), ...extra };
+        maps: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(loc.join(', ')), what_to_expect: LK.what_to_expect || '', members_directory: LK.members_directory || '', ...extra };
       queue.push({ template_key: key, guest_id: r.guest_id, meeting_date: next.meeting_date, to_email: e, cc: memEmail(r.invited_by), subject: fill(T[key].subject, x), body_html: fill(T[key].body_html, x), status: 'waiting' }); };
-    if (d >= 0 && d <= 7) for (const r of regs) add(r.type === 'Sub' ? 'welcome_sub' : 'welcome_visitor', r);
+    // after the Monday cut-off (Tuesday or meeting day) = late: no booking, coffee order at the registration table (Jose 27/12)
+    const late = d <= 1, haveWelcome = e => ['welcome_visitor', 'welcome_sub', 'welcome_late'].some(k => had(k, e));
+    if (d >= 0 && d <= 7) for (const r of regs) { if (haveWelcome((r.guests.email || '').toLowerCase())) continue;
+      if (!late) add(r.type === 'Sub' ? 'welcome_sub' : 'welcome_visitor', r);
+      else add('welcome_late', r, r.type === 'Sub' ? { fee_line: "As you're standing in for a member, there's no fee.", video_line: '' }
+        : { fee_line: 'There is a $45 event fee, payable at the door.', video_line: `<p>Here is a short video on what you can expect from the BNI meeting: <a href="${LK.what_to_expect || ''}">What to Expect at a BNI Meeting - Video</a></p>` }); }
     if (d > 0 && d <= 6 && (DOW === 'Fri' || DOW === 'Mon')) for (const r of regs) if (!r.booked && (had('welcome_visitor', (r.guests.email || '').toLowerCase()) || had('welcome_sub', (r.guests.email || '').toLowerCase())))
       add(DOW === 'Mon' ? 'booking_last_call' : 'booking_reminder', r, { cutoff: 'COB Monday' }); // Monday = separate key, so Friday's reminder doesn't block it
     if (d === 1) for (const r of regs) if (r.booked) { const inv = r.invited_by || 'the member who invited you';

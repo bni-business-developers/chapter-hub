@@ -9,10 +9,10 @@ const reply = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status:
 
 export const STEPS = [
   "Wednesday, a week out: 5 people register in BNI Connect",
-  "Thursday: a late registration comes in",
   "Friday: TryBooking check – who hasn't booked?",
   "Monday: last call for bookings (cut-off COB today)",
-  "Tuesday: day-before reminders (venue order is sent today too)",
+  "Tuesday morning: day-before reminders (venue order goes at 12pm)",
+  "Tuesday afternoon: a late registration, after bookings have closed",
   "Wednesday: the meeting – attendance is marked",
   "Thursday: follow-up calls",
 ];
@@ -22,9 +22,9 @@ const PEOPLE = [ // dummy guests only
   { name: "Priya Shah", company: "Shah Legal", profession: "Family lawyer", type: "Visitor", step: 1 },
   { name: "Ben Walsh", company: "Walsh Plumbing", profession: "Plumber", type: "Sub", step: 1 },
   { name: "Lucy Fraser", company: "Fraser Interiors", profession: "Interior designer", type: "Sub", step: 1 },
-  { name: "Mark Ellis", company: "Ellis Car Detailing", profession: "Car detailer", type: "Visitor", step: 2 },
+  { name: "Mark Ellis", company: "Ellis Car Detailing", profession: "Car detailer", type: "Visitor", step: 5 },
 ];
-const BOOKS = { 3: ["Sarah Nguyen", "Ben Walsh"], 4: ["Tom Barker", "Lucy Fraser"] } as Record<number, string[]>;
+const BOOKS = { 2: ["Sarah Nguyen", "Ben Walsh"], 3: ["Tom Barker", "Lucy Fraser"] } as Record<number, string[]>;
 const ATTENDED = ["Sarah Nguyen", "Tom Barker", "Priya Shah", "Ben Walsh", "Lucy Fraser"]; // Priya walks in without booking; Mark doesn't come
 const LOC = ["The Mitcham Hotel", "556 Maroondah Highway, Mitcham VIC 3132"], LINK = "https://www.trybooking.com/DRCNX";
 
@@ -67,11 +67,13 @@ Deno.serve(async (req) => {
     const inviterFor = (i: number) => mem?.[i % (mem?.length || 1)]?.name ?? null;
     const memEmail = (nm: string | null) => mem?.find((x) => x.name === nm)?.email ?? null;
     const regs = async () => (await db.from("registrations").select("id, type, invited_by, booked, attended, guest_id, guests(name, email)").eq("meeting_date", md)).data || [];
+    const { data: L } = await admin.from("site_links").select("key, url");
+    const link = (k: string) => L?.find((x) => x.key === k)?.url ?? "";
     const fill = (s: string, x: Record<string, string>) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => x[k] ?? "");
     const queue = async (key: string, list: any[], extra: (r: any) => Record<string, string> = () => ({})) => {
       const rows = list.map((r) => { const inv = r.invited_by || ""; const x = { first: r.guests.name.split(" ")[0], meeting_long: longDate(md), trybooking: LINK,
         location_html: LOC.join("<br>"), location_line: LOC.join(", "), maps: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(LOC.join(", ")),
-        inviter_first: inv.split(" ")[0], ...extra(r) };
+        inviter_first: inv.split(" ")[0], what_to_expect: link("what_to_expect"), members_directory: link("members_directory"), ...extra(r) };
         return { template_key: key, guest_id: r.guest_id, meeting_date: md, to_email: r.guests.email, cc: memEmail(r.invited_by), subject: fill(tpl[key].subject, x), body_html: fill(tpl[key].body_html, x), status: "waiting" }; });
       if (rows.length) await db.from("outbox").upsert(rows, { onConflict: "template_key,to_email,meeting_date", ignoreDuplicates: true }).throwOnError();
       return rows.length;
@@ -79,25 +81,30 @@ Deno.serve(async (req) => {
     const ev = (guest_id: number, kind: string, title: string, source: string) => db.from("events").insert({ guest_id, kind, title, by_who: "Practice", source });
     let said = "";
 
-    if (n === 1 || n === 2) {
+    if (n === 1 || n === 5) {
       const ppl = PEOPLE.filter((p) => p.step === n);
       for (const [i, p] of ppl.entries()) {
         const { data: g } = await db.from("guests").insert({ name: p.name, email: `practice.${p.name.split(" ")[0].toLowerCase()}@example.com`, company: p.company, profession: p.profession, phone: "0400 000 000" }).select("id").single().throwOnError();
-        await db.from("registrations").insert({ guest_id: g!.id, meeting_date: md, type: p.type, invited_by: inviterFor(i + (n === 2 ? 5 : 0)), source: "Practice" }).throwOnError();
+        await db.from("registrations").insert({ guest_id: g!.id, meeting_date: md, type: p.type, invited_by: inviterFor(i + (n === 5 ? 5 : 0)), source: "Practice" }).throwOnError();
         await ev(g!.id, "reg", `Registered for ${longDate(md)}`, "BNI Connect (practice)");
       }
       const rs = (await regs()).filter((r) => ppl.some((p) => p.name === r.guests.name));
-      const q = await queue("welcome_visitor", rs.filter((r) => r.type !== "Sub")) + await queue("welcome_sub", rs.filter((r) => r.type === "Sub"));
-      said = `${ppl.length} registration${ppl.length === 1 ? "" : "s"} came in. ${q} welcome email${q === 1 ? " waits" : "s wait"} in Approve & release – read them, approve, then Release (they go only to you).`;
+      const late = n === 5;
+      const q = late
+        ? await queue("welcome_late", rs, (r) => r.type === "Sub"
+            ? { fee_line: "As you're standing in for a member, there's no fee.", video_line: "" }
+            : { fee_line: "There is a $45 event fee, payable at the door.", video_line: `<p>Here is a short video on what you can expect from the BNI meeting: <a href="${link("what_to_expect")}">What to Expect at a BNI Meeting - Video</a></p>` })
+        : await queue("welcome_visitor", rs.filter((r) => r.type !== "Sub")) + await queue("welcome_sub", rs.filter((r) => r.type === "Sub"));
+      said = late ? `Mark registered after bookings closed, so he gets the late welcome: no need to book, give your coffee order at the registration table when you sign in, $45 at the door. ${q} email waits in Approve & release.` : `${ppl.length} registration${ppl.length === 1 ? "" : "s"} came in. ${q} welcome email${q === 1 ? " waits" : "s wait"} in Approve & release – read them, approve, then Release (they go only to you).`;
     }
-    if (n === 3 || n === 4) {
+    if (n === 2 || n === 3) {
       const rs = await regs();
       for (const r of rs) if (BOOKS[n].includes(r.guests.name)) { await db.from("registrations").update({ booked: true }).eq("id", r.id); r.booked = true; await ev(r.guest_id, "reg", "Booked on TryBooking", "TryBooking (practice)"); }
       const unbooked = rs.filter((r) => !r.booked);
-      const q = await queue(n === 3 ? "booking_reminder" : "booking_last_call", unbooked, () => ({ cutoff: "COB Monday" }));
-      said = `${BOOKS[n].join(" and ")} booked on TryBooking. ${q} ${n === 3 ? "booking reminder" : "last-call reminder"}${q === 1 ? "" : "s"} queued for the people still not booked.`;
+      const q = await queue(n === 2 ? "booking_reminder" : "booking_last_call", unbooked, () => ({ cutoff: "COB Monday" }));
+      said = `${BOOKS[n].join(" and ")} booked on TryBooking. ${q} ${n === 2 ? "booking reminder" : "last-call reminder"}${q === 1 ? "" : "s"} queued for the people still not booked.`;
     }
-    if (n === 5) {
+    if (n === 4) {
       const booked = (await regs()).filter((r) => r.booked);
       const q = await queue("day_before", booked, (r) => r.type === "Sub"
         ? { intro_line: `Who you're representing (${r.invited_by || "the member"})`, sub_line: `<p>You'll be representing ${(r.invited_by || "the member").split(" ")[0]} in the room tomorrow, which is a big help, so thank you!</p>` }

@@ -57,6 +57,7 @@ async function loadState() {
   const paths = Object.values(data.members).map(x => x.photo).filter(Boolean);
   if (paths.length) { const { data: urls } = await sb.storage.from('member-photos').createSignedUrls(paths, 3600);
     const U = Object.fromEntries((urls || []).filter(u => u.signedUrl).map(u => [u.path, u.signedUrl])); Object.values(data.members).forEach(x => x.photo = U[x.photo] || ''); }
+  data.links = (await sb.from('site_links').select('key, label, url').order('key')).data || [];
   if (PRACTICE) data.send = { mode: 'test', test_to: (data.send || {}).test_to || '' };
   const cd = D && D._cd; D = data; if (cd) D._cd = cd; else { D._cd = { d: 0, h: 0, m: 0 }; } return true;
 }
@@ -391,12 +392,19 @@ function settings() {
     <div class="card set"><h3>Connections</h3>${C('BNI Connect', true, 'Registrations and attendance')}${C('TryBooking', true, 'Bookings, drinks, dietaries')}
       ${C('Microsoft 365 · hello@', S.mode === 'live', S.mode === 'live' ? 'Sending emails to guests and members' : S.mode === 'test' ? `Test mode: emails go only to ${esc(S.test_to)}` : 'Sending switched off', S.mode === 'live' ? 'Live' : S.mode === 'test' ? 'Test mode' : 'Off')}</div>
     <div class="card set"><h3>Practice run</h3><p class="s" style="margin-top:0">${PRACTICE ? 'You are in practice now.' : 'Role-play a full week with dummy guests. Emails go only to the test inbox. Real guests are never touched.'}</p>${PRACTICE ? '<a class="btn" href="./">Exit practice</a>' : '<a class="btn primary" href="./?practice=1">Open practice</a>'}</div>
+    <div class="card set"><h3>Links in emails</h3>${(D.links || []).map(l => `<div style="margin-bottom:10px"><div class="kicker" style="margin-bottom:4px">${esc(l.label)}</div>
+      ${owner ? `<div style="display:flex;gap:8px"><input class="inp" style="flex:1" data-link="${esc(l.key)}" value="${esc(l.url)}"><button class="btn" data-savelink="${esc(l.key)}">Save</button></div>` : `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.url.slice(0, 60))}…</a>`}</div>`).join('')}
+      <p class="s" style="margin:0">Used in the welcome emails. When the chapter website is live, point these at our meeting video and member directory.</p></div>
     <div class="card set"><h3>Venue</h3><div>${esc(D.meeting.venue.join(', '))}</div><div class="s" style="margin-top:6px">Booking link ${esc(D.meeting.trybooking)} · venue order Tuesday 12pm</div></div>
     <div class="card set"><h3>Meeting dates</h3><div>Next meeting: <b>${esc(D.meeting.label)}</b></div><div class="s" style="margin-top:6px">No emails go out in break weeks.</div></div>
-    <div class="card set" style="grid-column:1/-1"><h3>Email templates</h3><div class="chips">${['Welcome – visitor', 'Welcome – sub', 'Booking reminder', 'Day-before reminder', 'Invite back'].map(t => `<span class="chip">${t}</span>`).join('')}</div><p class="s">All emails send from hello@bnibusinessdevelopers.com.au, signed “Visitor Host Team”.</p></div>
+    <div class="card set" style="grid-column:1/-1"><h3>Email templates</h3><div class="chips">${['Welcome – visitor', 'Welcome – sub', 'Welcome – late registration', 'Booking reminder', 'Last call', 'Day-before reminder', 'Thank-you – visitor', 'Thank-you – sub', 'We missed you', 'Invite back'].map(t => `<span class="chip">${t}</span>`).join('')}</div><p class="s">All emails send from hello@bnibusinessdevelopers.com.au, signed “Visitor Host Team”.</p></div>
   </div>`;
 }
 function wireSettings() {
+  $$('[data-savelink]').forEach(b => b.onclick = async () => { const k = b.dataset.savelink, url = $(`[data-link="${k}"]`).value.trim();
+    if (!/^https:\/\/\S+$/.test(url)) return toast('Use a full link starting with https://');
+    const { error } = await sb.from('site_links').update({ url, updated_by: ME, updated_at: new Date().toISOString() }).eq('key', k);
+    if (error) return toast('Couldn’t save: ' + error.message); await loadState(); render(); toast('Saved. New emails use this link.'); });
   $('#addc')?.addEventListener('submit', async e => { e.preventDefault();
     const name = $('#cname').value.trim(), email = $('#cemail').value.trim().toLowerCase(), role = $('#crole').value;
     if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Check the name and email.');
