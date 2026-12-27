@@ -219,7 +219,8 @@ function approvals() {
   const a = D.approvals.find(x => x.id === sel), ap = D.approvals.filter(x => status(x) === 'approved').length, wait = D.approvals.filter(approvable).length;
   return banner + `
   <div class="inbox">
-    <div class="card qlist">${Object.entries(groups).map(([k, list]) => `
+    <div class="card qlist">${(() => { const can = D.approvals.filter(x => approvable(x) || x.status === 'approved'), on = can.length && can.every(x => x.status === 'approved');
+      return can.length ? `<label class="qall"><input type="checkbox" class="cb" id="qall" ${on ? 'checked' : ''}><b>${on ? 'Untick all' : 'Select all'}</b><span class="s">${can.length} email${can.length === 1 ? '' : 's'}</span></label>` : ''; })()}${Object.entries(groups).map(([k, list]) => `
       <div class="qgroup"><div><b style="font-size:14px">${esc(k)}</b><div class="kicker">${esc(list[0].when)}</div></div>
         <button class="btn" style="height:30px;padding:0 10px;font-size:12.5px" data-appgrp="${esc(k)}">Approve ${list.length}</button></div>
       ${list.map(m => { const st = status(m); return `<div class="qitem ${m.id === sel ? 'sel' : ''} ${st === 'sent' ? 'sent' : ''}" data-id="${esc(m.id)}">
@@ -259,6 +260,8 @@ function wireApprovals() {
   $$('[data-approve]').forEach(b => b.onclick = async () => { const nx = D.approvals.find(x => x.id !== b.dataset.approve && approvable(x)); await setStatus([b.dataset.approve], 'approved'); if (nx) { sel = nx.id; render(); } });
   $$('[data-unapprove]').forEach(b => b.onclick = () => setStatus([b.dataset.unapprove], 'waiting'));
   $$('[data-appgrp]').forEach(b => b.onclick = () => setStatus(D.approvals.filter(x => x.kind === b.dataset.appgrp && approvable(x)).map(x => x.id), 'approved'));
+  $('#qall')?.addEventListener('change', e => e.target.checked ? setStatus(D.approvals.filter(approvable).map(x => x.id), 'approved')
+    : setStatus(D.approvals.filter(x => x.status === 'approved').map(x => x.id), 'waiting'));
   $('#appall').onclick = () => setStatus(D.approvals.filter(approvable).map(x => x.id), 'approved');
   $('#release').onclick = () => {
     const list = D.approvals.filter(x => x.status === 'approved'), kinds = [...new Set(list.map(x => x.kind))], S = D.send || { mode: 'off' };
