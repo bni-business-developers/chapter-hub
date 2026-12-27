@@ -486,6 +486,7 @@ function profile(name) {
   return `<button class="back" onclick="go('guests')">${ic('arrow')}All guests</button>
   <div class="card phead">${avatar(name)}<div><h2>${esc(name)}</h2><div class="s" style="margin:2px 0 8px">${esc(g.company || w?.company || '')}${inv ? ' · invited by ' + who(inv, 'lg') : ''}</div>${stagePill(g.stage)} ${g.note ? `<span class="s">· ${esc(g.note)}</span>` : ''}</div>
     <div class="pacts">${phone ? `<a class="btn" href="tel:${esc(phone.replace(/\s/g, ''))}">${ic('phone')}Call</a>` : ''}${email ? `<a class="btn" href="mailto:${esc(email)}">${ic('mail')}Email</a>` : ''}
+      ${w && w.type !== 'Sub' ? `<button class="btn" id="paybtn" title="Ask the treasurer to invoice the member">${ic('mail')}${w.paid_by ? 'Paid by ' + esc(w.paid_by.split(' ')[0]) : 'Member is paying'}</button>` : ''}
       <button class="btn primary" id="bookbtn">${ic('cal')}Book for next meeting</button></div></div>
   <div class="pgrid"><div style="display:flex;flex-direction:column;gap:16px">
     <div class="card nextact"><div class="kicker">Next action</div><b>${esc(next)}</b>${phone ? `<a class="btn primary" href="tel:${esc(phone.replace(/\s/g, ''))}">${ic('phone')}Call ${esc(name.split(' ')[0])}</a>` : ''}</div>
@@ -508,6 +509,15 @@ function journey(name, g, w) {
   return `<div class="journey">${steps.map((s, i) => `<div class="jstep ${s[1] ? 'done' : i === now ? 'now' : ''}"><div class="dot">${s[1] ? ic('check') : ''}</div><b>${esc(s[0])}</b></div>`).join('')}</div>`;
 }
 function wireProfile(name) {
+  $('#paybtn')?.addEventListener('click', () => { const w = D.week.find(x => x.name === name) || {}, inv = w.paid_by || w.invited_by || '';
+    openModal(`<h3>Who's paying for ${esc(name.split(' ')[0])}?</h3><p class="s">Janine (treasurer) gets an invoice request in Approve &amp; release: who to invoice, for ${esc(new Date(D.meeting.date + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }))}, and how many visitors.</p>
+      <select class="inp" id="paywho" style="width:100%;margin:12px 0">${Object.keys(D.members).sort().map(n => `<option ${n === inv ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mpay">Request the invoice</button></div>`);
+    $('#mcancel').onclick = closeModal;
+    $('#mpay').onclick = async () => { const who = $('#paywho').value;
+      const { data, error } = await (PRACTICE ? sb.schema('practice') : sb).rpc('member_pays', { p_meeting: D.meeting.date, p_guest: name, p_member: who, p_by: ME });
+      if (error || !data?.ok) return toast(error ? 'Couldn’t do that: ' + error.message : data.reason);
+      closeModal(); await loadState(); render(); toast(`Invoice request to ${data.treasurer.split(' ')[0]} for ${who.split(' ')[0]} (${data.count} visitor${data.count > 1 ? 's' : ''}) waits in Approve & release.`); }; });
   $$('[data-lf]').forEach(b => b.onclick = () => { logF = b.dataset.lf; render(); });
   $('#nadd').onclick = () => { const t = $('#ntext').value.trim(); if (!t) return $('#ntext').focus(); const k = $('#nkind').value; logEvent(name, k, k === 'call' ? 'Call logged' : k === 'email' ? 'Email logged' : 'Note added', t); render(); toast('Added to the log'); };
   $('#ntext').onkeydown = e => { if (e.key === 'Enter') $('#nadd').click(); };

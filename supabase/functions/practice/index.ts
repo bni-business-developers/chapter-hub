@@ -9,7 +9,7 @@ const reply = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status:
 
 export const STEPS = [
   "Wed 5pm · BNI Connect sync – new registrations, welcomes queued",
-  "Fri 9am · TryBooking check + duty reminders to everyone on the roster",
+  "Fri 9am · TryBooking check, duty reminders, and a member says they're paying for their visitor",
   "Mon 9am · TryBooking last call + a rostered member replies they can't make it",
   "Tue 9am · Day-before reminders queued",
   "Tue 5pm · BNI Connect sync – a late registration",
@@ -82,7 +82,7 @@ Deno.serve(async (req) => {
         location_html: LOC.join("<br>"), location_line: LOC.join(", "), maps: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(LOC.join(", ")),
         inviter_first: inv.split(" ")[0], inviter_full: inv || "the member", what_to_expect: link("what_to_expect"), members_directory: link("members_directory"), ...extra(r) };
         return { template_key: key, guest_id: r.guest_id, meeting_date: md, to_email: r.guests.email, cc: memEmail(r.invited_by), subject: fill(tpl[key].subject, x), body_html: fill(tpl[key].body_html, x), status: "waiting" }; });
-      if (rows.length) await db.from("outbox").upsert(rows, { onConflict: "template_key,to_email,meeting_date", ignoreDuplicates: true }).throwOnError();
+      if (rows.length) await db.from("outbox").upsert(rows, { onConflict: "template_key,to_email,meeting_date,dedupe", ignoreDuplicates: true }).throwOnError();
       return rows.length;
     };
     const ev = (guest_id: number, kind: string, title: string, source: string) => db.from("events").insert({ guest_id, kind, title, by_who: "Practice", source });
@@ -112,6 +112,9 @@ Deno.serve(async (req) => {
       said = `${BOOKS[n].join(" and ")} booked and paid on TryBooking (subs with code SUB-BusDev). ${q} ${n === 2 ? "booking reminder" : "last-call reminder"}${q === 1 ? "" : "s"} queued for the people still not booked.`;
       if (n === 2) { const { data: dq } = await db.rpc("queue_duty_reminders", { p_meeting: md }).throwOnError();
         said += ` ${dq} duty reminders queued for everyone on the roster (the front desk team's explains the new role).`; }
+      if (n === 2) { const sr = (await regs()).find((r) => r.guests.name === "Sarah Nguyen");
+        if (sr?.invited_by) { const { data: ip } = await db.rpc("member_pays", { p_meeting: md, p_guest: "Sarah Nguyen", p_member: sr.invited_by, p_by: "Inbox check (practice)" }).throwOnError();
+          said += ip?.ok ? ` ${sr.invited_by} emailed to say they're paying for Sarah, so an invoice request to ${ip.treasurer.split(" ")[0]} (the treasurer) is queued.` : ` (Invoice request didn't run: ${ip?.reason})`; } }
       if (n === 3) { const { data: fd } = await db.from("roster").select("member_name").eq("meeting_date", md).eq("role", "Front desk visitor host").eq("status", "on").order("member_name").limit(1);
         const who = fd?.[0]?.member_name;
         if (who) { const { data: sw } = await db.rpc("roster_cant", { p_meeting: md, p_role: "Front desk visitor host", p_member: who, p_by: "Inbox check (practice)" }).throwOnError();

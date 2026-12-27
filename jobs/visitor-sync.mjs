@@ -136,7 +136,7 @@ try {
     if (d === 1) for (const r of regs) if (r.booked) { const inv = r.invited_by || 'the member who invited you';
       add('day_before', r, r.type === 'Sub' ? { intro_line: `Who you're representing (${inv})`, sub_line: `<p>You'll be representing ${inv.split(' ')[0]} in the room tomorrow, which is a big help, so thank you! Don't forget ${inv.split(' ')[0]}'s 45-second presentation and any referral requests.</p>` }
         : { intro_line: `Who invited you (${inv.split(' ')[0]})`, sub_line: '' }); }
-    if (queue.length) await write('outbox?on_conflict=template_key,to_email,meeting_date', queue, 'resolution=ignore-duplicates,return=minimal');
+    if (queue.length) await write('outbox?on_conflict=template_key,to_email,meeting_date,dedupe', queue, 'resolution=ignore-duplicates,return=minimal');
     sum.push(`${queue.length} emails queued for approval (none sent)` + (DRY ? ": " + JSON.stringify(queue.reduce((a, q) => (a[q.template_key] = (a[q.template_key] || 0) + 1, a), {})) + ", with CC: " + queue.filter(q => q.cc).length : ""));
     if (DRY && process.env.SHOW_ONE && queue[0]) fs.writeFileSync(process.env.SHOW_ONE, queue[0].subject + "\n\n" + queue[0].body_html);
     // Duty reminders: from the Friday before (d<=5), everyone on the roster for the next meeting, once each (Jose 27/12)
