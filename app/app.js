@@ -351,7 +351,7 @@ async function loadRoster() {
     sb.from('roles_info').select('role, sort, time, icon, what, slots').order('sort'),
     tbl('roster_spares').select('meeting_date, position, member_name').order('position')]);
   const all = [...new Set((ro || []).map(r => r.meeting_date))].sort(), up = all.filter(d => d >= melISO());
-  return { rows: ro || [], roles: ri || [], spares: sp || [], weeks: up.length ? up.slice(0, 3) : all.slice(-3), upcoming: up.length > 0 };
+  return { rows: ro || [], roles: ri || [], spares: sp || [], weeks: up.length ? up.slice(0, 5) : all.slice(-4), upcoming: up.length > 0 };
 }
 let rWeek = null;
 function roster() {
