@@ -3,6 +3,7 @@
 //   off  -> nothing is sent; rows stay 'released'.
 //   test -> every email goes ONLY to hub_settings.test_recipient, no CC, subject marked [TEST]; row becomes 'tested'.
 //   live -> real recipients, only 8am–7pm Mon–Sat Melbourne time; suppressed addresses are held.
+// PRACTICE: body { practice: true } works on schema "practice" (dummy guests) and is ALWAYS test mode, whatever send_mode says.
 // Caller must be a signed-in coordinator (the app calls this straight after Release).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 const env = (k: string) => Deno.env.get(k) ?? "";
@@ -34,16 +35,20 @@ Deno.serve(async (req) => {
     const { data: me } = await db.from("coordinators").select("name").eq("email", email).maybeSingle();
     if (!me) return reply({ ok: false, reason: "not_coordinator" }, 403);
 
+    const { practice } = await req.json().catch(() => ({ practice: false }));
+    const box = practice ? db.schema("practice") : db;
     const { data: hs } = await db.from("hub_settings").select("send_mode, test_recipient").eq("id", 1).single();
-    const mode = hs?.send_mode ?? "off";
+    const mode = practice ? "test" : (hs?.send_mode ?? "off");
+    const { data: tn } = await db.from("templates").select("key, name");
+    const tname = (k: string) => tn?.find((t) => t.key === k)?.name ?? "Email";
     if (mode === "off") return reply({ ok: true, mode, sent: 0, note: "Sending is switched off" });
     if (mode === "test" && !hs?.test_recipient) return reply({ ok: false, reason: "no_test_recipient" }, 500);
     if (mode === "live" && !inSendingHours()) return reply({ ok: true, mode, sent: 0, note: "Outside sending hours (8am–7pm Mon–Sat). Released emails wait." });
 
     // claim up to 30 released rows so two clicks can't send twice
-    const { data: ids } = await db.from("outbox").select("id").eq("status", "released").order("id").limit(30);
+    const { data: ids } = await box.from("outbox").select("id").eq("status", "released").order("id").limit(30);
     if (!ids?.length) return reply({ ok: true, mode, sent: 0 });
-    const { data: rows, error } = await db.from("outbox").update({ status: "sending" }).eq("status", "released").in("id", ids.map((x) => x.id))
+    const { data: rows, error } = await box.from("outbox").update({ status: "sending" }).eq("status", "released").in("id", ids.map((x) => x.id))
       .select("id, template_key, guest_id, to_email, cc, subject, body_html");
     if (error) throw new Error(error.message);
     if (!rows?.length) return reply({ ok: true, mode, sent: 0 });
@@ -54,7 +59,7 @@ Deno.serve(async (req) => {
       try {
         if (mode === "live") {
           const { data: sup } = await db.from("suppression").select("email").eq("email", o.to_email).maybeSingle();
-          if (sup) { await db.from("outbox").update({ status: "held", error: "Address is on the do-not-email list" }).eq("id", o.id); held++; continue; }
+          if (sup) { await box.from("outbox").update({ status: "held", error: "Address is on the do-not-email list" }).eq("id", o.id); held++; continue; }
         }
         const test = mode === "test";
         const to = test ? [String(hs!.test_recipient)] : [String(o.to_email)];
@@ -70,17 +75,20 @@ Deno.serve(async (req) => {
             saveToSentItems: true }) });
         if (!r.ok) throw new Error(`sendMail ${r.status} ${(await r.text()).slice(0, 200)}`);
         const now = new Date().toISOString();
-        if (test) await db.from("outbox").update({ status: "tested", test_sent_at: now, error: null }).eq("id", o.id);
+        if (test) {
+          await box.from("outbox").update({ status: "tested", test_sent_at: now, error: null }).eq("id", o.id);
+          if (practice && o.guest_id) await box.from("events").insert({ guest_id: o.guest_id, kind: "email", title: `${tname(o.template_key)} sent (practice – went to the test inbox)`, by_who: me.name, source: "hello@" });
+        }
         else {
-          await db.from("outbox").update({ status: "sent", sent_at: now, error: null }).eq("id", o.id);
-          if (o.guest_id) await db.from("events").insert({ guest_id: o.guest_id, kind: "email", title: `Email sent: ${o.subject}`, by_who: me.name, source: "hello@" });
+          await box.from("outbox").update({ status: "sent", sent_at: now, error: null }).eq("id", o.id);
+          if (o.guest_id) await db.from("events").insert({ guest_id: o.guest_id, kind: "email", title: `${tname(o.template_key)} sent`, detail: o.subject, by_who: me.name, source: "hello@" });
         }
         sent++;
       } catch (e) {
-        failed++; await db.from("outbox").update({ status: "failed", error: String(e).slice(0, 300) }).eq("id", o.id);
+        failed++; await box.from("outbox").update({ status: "failed", error: String(e).slice(0, 300) }).eq("id", o.id);
       }
     }
-    await db.from("job_runs").insert({ job: `send-outbox (${mode})`, finished_at: new Date().toISOString(), ok: failed === 0, summary: `${sent} sent, ${failed} failed, ${held} held, by ${me.name}` });
+    await db.from("job_runs").insert({ job: `send-outbox (${practice ? "practice" : mode})`, finished_at: new Date().toISOString(), ok: failed === 0, summary: `${sent} sent, ${failed} failed, ${held} held, by ${me.name}` });
     return reply({ ok: failed === 0, mode, sent, failed, held });
   } catch (e) { console.error(String(e)); return reply({ ok: false, reason: "error" }, 500); }
 });

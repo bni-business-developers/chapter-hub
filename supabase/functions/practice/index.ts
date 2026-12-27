@@ -1,0 +1,122 @@
+// PRACTICE week for the Chapter Hub. Works only on schema "practice" (dummy guests, @example.com addresses).
+// Each call moves the pretend week on one step and queues the same emails the real cloud job would, into the
+// practice Approve & release. Nothing is sent from here; send-outbox sends practice emails only to the test inbox.
+// Actions: { action: "reset" } | { action: "next" } | { action: "status" }. Caller must be a signed-in coordinator.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+const env = (k: string) => Deno.env.get(k) ?? "";
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const reply = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
+
+export const STEPS = [
+  "Wednesday, a week out: 5 people register in BNI Connect",
+  "Thursday: a late registration comes in",
+  "Friday: TryBooking check – who hasn't booked?",
+  "Monday: last call for bookings (cut-off COB today)",
+  "Tuesday: day-before reminders (venue order is sent today too)",
+  "Wednesday: the meeting – attendance is marked",
+  "Thursday: follow-up calls",
+];
+const PEOPLE = [ // dummy guests only
+  { name: "Sarah Nguyen", company: "Nguyen Bookkeeping", profession: "Bookkeeper", type: "Visitor", step: 1 },
+  { name: "Tom Barker", company: "Barker Electrical", profession: "Electrician", type: "Visitor", step: 1 },
+  { name: "Priya Shah", company: "Shah Legal", profession: "Family lawyer", type: "Visitor", step: 1 },
+  { name: "Ben Walsh", company: "Walsh Plumbing", profession: "Plumber", type: "Sub", step: 1 },
+  { name: "Lucy Fraser", company: "Fraser Interiors", profession: "Interior designer", type: "Sub", step: 1 },
+  { name: "Mark Ellis", company: "Ellis Car Detailing", profession: "Car detailer", type: "Visitor", step: 2 },
+];
+const BOOKS = { 3: ["Sarah Nguyen", "Ben Walsh"], 4: ["Tom Barker", "Lucy Fraser"] } as Record<number, string[]>;
+const ATTENDED = ["Sarah Nguyen", "Tom Barker", "Priya Shah", "Ben Walsh", "Lucy Fraser"]; // Priya walks in without booking; Mark doesn't come
+const LOC = ["The Mitcham Hotel", "556 Maroondah Highway, Mitcham VIC 3132"], LINK = "https://www.trybooking.com/DRCNX";
+
+const melToday = () => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}`; };
+const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const longDate = (iso: string) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-AU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+    const { data: u } = await admin.auth.getUser((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, ""));
+    const email = u?.user?.email?.toLowerCase(); if (!email) return reply({ ok: false, reason: "not_signed_in" }, 401);
+    const { data: me } = await admin.from("coordinators").select("name").eq("email", email).maybeSingle();
+    if (!me) return reply({ ok: false, reason: "not_coordinator" }, 403);
+    const db = admin.schema("practice");
+    const { action } = await req.json().catch(() => ({ action: "status" }));
+
+    const meeting = async () => (await db.from("meetings").select("meeting_date, notes").order("meeting_date").limit(1).maybeSingle()).data;
+    const stepOf = (m: { notes: string } | null) => m ? Number((m.notes || "").match(/step:(\d+)/)?.[1] ?? 0) : -1;
+
+    if (action === "reset") {
+      for (const t of ["outbox", "events", "followups", "registrations", "guests"]) await db.from(t).delete().gte("id", 0).throwOnError();
+      await db.from("meetings").delete().gte("meeting_date", "1900-01-01").throwOnError(); // meetings has no id column
+      let d = addDays(melToday(), 7); while (new Date(d + "T12:00:00Z").getUTCDay() !== 3) d = addDays(d, 1);
+      await db.from("meetings").insert([{ meeting_date: d, venue: "The Mitcham Hotel", notes: "PRACTICE step:0" }, { meeting_date: addDays(d, 7), venue: "The Mitcham Hotel", notes: "PRACTICE next week" }]).throwOnError();
+      return reply({ ok: true, step: 0, steps: STEPS, meeting: d, said: `Practice reset. Pretend meeting: Wednesday ${longDate(d)}. Press "Next step" to start the week.` });
+    }
+    const m = await meeting();
+    if (!m) return reply({ ok: true, step: -1, steps: STEPS, said: "No practice set up yet. Press Start practice." });
+    const step = stepOf(m);
+    if (action !== "next") return reply({ ok: true, step, steps: STEPS, meeting: m.meeting_date });
+    if (step >= STEPS.length) return reply({ ok: true, step, steps: STEPS, said: "That's the whole week. Press Start again to replay it." });
+    const n = step + 1, md = m.meeting_date;
+
+    // ---- helpers ----
+    const { data: T } = await admin.from("templates").select("key, subject, body_html");
+    const tpl = Object.fromEntries((T || []).map((t) => [t.key, t]));
+    const { data: mem } = await admin.from("members").select("name, email").eq("active", true).order("name").limit(6);
+    const inviterFor = (i: number) => mem?.[i % (mem?.length || 1)]?.name ?? null;
+    const memEmail = (nm: string | null) => mem?.find((x) => x.name === nm)?.email ?? null;
+    const regs = async () => (await db.from("registrations").select("id, type, invited_by, booked, attended, guest_id, guests(name, email)").eq("meeting_date", md)).data || [];
+    const fill = (s: string, x: Record<string, string>) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => x[k] ?? "");
+    const queue = async (key: string, list: any[], extra: (r: any) => Record<string, string> = () => ({})) => {
+      const rows = list.map((r) => { const inv = r.invited_by || ""; const x = { first: r.guests.name.split(" ")[0], meeting_long: longDate(md), trybooking: LINK,
+        location_html: LOC.join("<br>"), location_line: LOC.join(", "), maps: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(LOC.join(", ")),
+        inviter_first: inv.split(" ")[0], ...extra(r) };
+        return { template_key: key, guest_id: r.guest_id, meeting_date: md, to_email: r.guests.email, cc: memEmail(r.invited_by), subject: fill(tpl[key].subject, x), body_html: fill(tpl[key].body_html, x), status: "waiting" }; });
+      if (rows.length) await db.from("outbox").upsert(rows, { onConflict: "template_key,to_email,meeting_date", ignoreDuplicates: true }).throwOnError();
+      return rows.length;
+    };
+    const ev = (guest_id: number, kind: string, title: string, source: string) => db.from("events").insert({ guest_id, kind, title, by_who: "Practice", source });
+    let said = "";
+
+    if (n === 1 || n === 2) {
+      const ppl = PEOPLE.filter((p) => p.step === n);
+      for (const [i, p] of ppl.entries()) {
+        const { data: g } = await db.from("guests").insert({ name: p.name, email: `practice.${p.name.split(" ")[0].toLowerCase()}@example.com`, company: p.company, profession: p.profession, phone: "0400 000 000" }).select("id").single().throwOnError();
+        await db.from("registrations").insert({ guest_id: g!.id, meeting_date: md, type: p.type, invited_by: inviterFor(i + (n === 2 ? 5 : 0)), source: "Practice" }).throwOnError();
+        await ev(g!.id, "reg", `Registered for ${longDate(md)}`, "BNI Connect (practice)");
+      }
+      const rs = (await regs()).filter((r) => ppl.some((p) => p.name === r.guests.name));
+      const q = await queue("welcome_visitor", rs.filter((r) => r.type !== "Sub")) + await queue("welcome_sub", rs.filter((r) => r.type === "Sub"));
+      said = `${ppl.length} registration${ppl.length === 1 ? "" : "s"} came in. ${q} welcome email${q === 1 ? " waits" : "s wait"} in Approve & release – read them, approve, then Release (they go only to you).`;
+    }
+    if (n === 3 || n === 4) {
+      const rs = await regs();
+      for (const r of rs) if (BOOKS[n].includes(r.guests.name)) { await db.from("registrations").update({ booked: true }).eq("id", r.id); r.booked = true; await ev(r.guest_id, "reg", "Booked on TryBooking", "TryBooking (practice)"); }
+      const unbooked = rs.filter((r) => !r.booked);
+      const q = await queue(n === 3 ? "booking_reminder" : "booking_last_call", unbooked, () => ({ cutoff: "COB Monday" }));
+      said = `${BOOKS[n].join(" and ")} booked on TryBooking. ${q} ${n === 3 ? "booking reminder" : "last-call reminder"}${q === 1 ? "" : "s"} queued for the people still not booked.`;
+    }
+    if (n === 5) {
+      const booked = (await regs()).filter((r) => r.booked);
+      const q = await queue("day_before", booked, (r) => r.type === "Sub"
+        ? { intro_line: `Who you're representing (${r.invited_by || "the member"})`, sub_line: `<p>You'll be representing ${(r.invited_by || "the member").split(" ")[0]} in the room tomorrow, which is a big help, so thank you!</p>` }
+        : { intro_line: `Who invited you (${(r.invited_by || "").split(" ")[0]})`, sub_line: "" });
+      said = `${q} day-before reminders queued for everyone booked. (In the real week the venue order also goes to the Mitcham by 12pm today – not in the portal yet.)`;
+    }
+    if (n === 6) {
+      const rs = await regs();
+      for (const r of rs) { const att = ATTENDED.includes(r.guests.name);
+        await db.from("registrations").update({ attended: att }).eq("id", r.id); r.attended = att;
+        await ev(r.guest_id, att ? "visit" : "alert", att ? `Attended ${longDate(md)}` : `Didn't come on ${longDate(md)}`, "BNI Connect (practice)");
+        if (r.type !== "Sub") await db.from("guests").update({ stage: att ? "Follow-up" : "No-show" }).eq("id", r.guest_id); }
+      const q = await queue("thank_you_visitor", rs.filter((r) => r.attended && r.type !== "Sub")) + await queue("thank_you_sub", rs.filter((r) => r.attended && r.type === "Sub"))
+        + await queue("missed_you", rs.filter((r) => !r.attended));
+      said = `Meeting done. Priya walked in without booking; Mark didn't come. ${q} after-meeting emails queued: thank-yous to visitors and subs, and a “sorry we missed you” to Mark.`;
+    }
+    if (n === 7) said = "Open Follow-up calls: the visitors who came are on the list. Tick each outcome as you call. On a guest's profile, “Book for next meeting” queues an invite back.";
+
+    await db.from("meetings").update({ notes: `PRACTICE step:${n}` }).eq("meeting_date", md);
+    return reply({ ok: true, step: n, steps: STEPS, meeting: md, said });
+  } catch (e) { console.error(String(e)); return reply({ ok: false, reason: "error", detail: String(e).slice(0, 200) }, 500); }
+});

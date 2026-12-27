@@ -123,7 +123,7 @@ try {
       queue.push({ template_key: key, guest_id: r.guest_id, meeting_date: next.meeting_date, to_email: e, cc: memEmail(r.invited_by), subject: fill(T[key].subject, x), body_html: fill(T[key].body_html, x), status: 'waiting' }); };
     if (d >= 0 && d <= 7) for (const r of regs) add(r.type === 'Sub' ? 'welcome_sub' : 'welcome_visitor', r);
     if (d > 0 && d <= 6 && (DOW === 'Fri' || DOW === 'Mon')) for (const r of regs) if (!r.booked && (had('welcome_visitor', (r.guests.email || '').toLowerCase()) || had('welcome_sub', (r.guests.email || '').toLowerCase())))
-      add('booking_reminder', r, { cutoff: DOW === 'Mon' ? 'COB today' : 'COB Monday' });
+      add(DOW === 'Mon' ? 'booking_last_call' : 'booking_reminder', r, { cutoff: 'COB Monday' }); // Monday = separate key, so Friday's reminder doesn't block it
     if (d === 1) for (const r of regs) if (r.booked) { const inv = r.invited_by || 'the member who invited you';
       add('day_before', r, r.type === 'Sub' ? { intro_line: `Who you're representing (${inv})`, sub_line: `<p>You'll be representing ${inv.split(' ')[0]} in the room tomorrow, which is a big help, so thank you!</p>` }
         : { intro_line: `Who invited you (${inv.split(' ')[0]})`, sub_line: '' }); }

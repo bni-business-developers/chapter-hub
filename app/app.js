@@ -18,6 +18,11 @@ const toast = m => { const t = document.createElement('div'); t.className = 'toa
 const pill = (cls, t) => `<span class="pill ${cls}">${esc(t)}</span>`;
 
 const sb = supabase.createClient(HUB.url, HUB.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
+// PRACTICE (?practice=1): visitor tables come from the "practice" schema (dummy guests); emails go only to the test inbox.
+const PRACTICE = new URLSearchParams(location.search).has('practice');
+const PT = new Set(['meetings', 'guests', 'registrations', 'followups', 'events', 'outbox']);
+const tbl = n => PRACTICE && PT.has(n) ? sb.schema('practice').from(n) : sb.from(n);
+let PR = null; // practice status { step, steps, said }
 let ME = '';
 const showLogin = (msg = '') => { $('#login').hidden = false; $('#lmsg').textContent = msg; $('#lemail').focus(); };
 $('#lf1').onsubmit = async e => { e.preventDefault(); const em = $('#lemail').value.trim().toLowerCase(); $('#lmsg').textContent = 'Sending…';
@@ -33,20 +38,27 @@ $('#signout').onclick = async e => { e.preventDefault(); await sb.auth.signOut()
 async function boot() {
   const { data: { session } } = await sb.auth.getSession(); if (!session) return showLogin();
   if (!(await loadState())) { await sb.auth.signOut(); return showLogin('Your email isn’t on the coordinator list. Ask a chapter owner to add you.'); }
+  if (PRACTICE && !D.meeting) { await sb.functions.invoke('practice', { body: { action: 'reset' } }); await loadState(); } // first visit: set up the practice week
   const md = (D.send || {}).mode; $("#modebadge").innerHTML = "<i></i>Live data · " + (md === "live" ? "emails sending" : md === "test" ? "test mode: emails go only to " + esc((D.send.test_to || "").split(" ")[0]) : "sending off");
   ME = D.me.name; TITLES.week[0] = 'Week of ' + D.meeting.label.slice(4, 9);
   $('#mename').textContent = ME; $('#merole').textContent = D.me.role === 'owner' ? 'Owner' : 'Coordinator';
   const me = mem(ME); $('#meav').innerHTML = me && me.photo ? `<img src="${me.photo}" alt="">` : esc(initials(ME));
+  if (PRACTICE) { document.body.classList.add('practice');
+    const bar = document.createElement('div'); bar.className = 'practice-bar';
+    bar.innerHTML = `<b>PRACTICE</b><span>Dummy guests only. Every email goes only to ${esc(D.send.test_to || 'you')}.</span><a href="./">Exit practice</a>`;
+    document.body.prepend(bar); $('#modebadge').innerHTML = '<i></i>Practice · emails go only to ' + esc((D.send.test_to || '').split(' ')[0]);
+    PR = (await sb.functions.invoke('practice', { body: { action: 'status' } })).data; }
   tick(); setInterval(tick, 30000); render();
 }
 async function loadState() {
   const m = new URLSearchParams(location.search).get('m');
-  const { data, error } = await sb.rpc('portal_state', m ? { p_meeting: m } : {});
+  const { data, error } = await (PRACTICE ? sb.schema('practice') : sb).rpc('portal_state', m ? { p_meeting: m } : {});
   if (error || !data || data.denied) return false;
   const paths = Object.values(data.members).map(x => x.photo).filter(Boolean);
   if (paths.length) { const { data: urls } = await sb.storage.from('member-photos').createSignedUrls(paths, 3600);
     const U = Object.fromEntries((urls || []).filter(u => u.signedUrl).map(u => [u.path, u.signedUrl])); Object.values(data.members).forEach(x => x.photo = U[x.photo] || ''); }
-  D = data; return true;
+  if (PRACTICE) data.send = { mode: 'test', test_to: (data.send || {}).test_to || '' };
+  const cd = D && D._cd; D = data; if (cd) D._cd = cd; else { D._cd = { d: 0, h: 0, m: 0 }; } return true;
 }
 boot();
 $$('#nav a, #tabbar a').forEach(a => a.onclick = () => go(a.dataset.tab));
@@ -79,7 +91,7 @@ const FU = () => D.fu || (D.fu = {});
 async function setStatus(ids, st) {
   ids = ids.map(String); if (!ids.length) return;
   const patch = st === 'approved' ? { status: st, approved_by: ME, approved_at: new Date().toISOString(), error: null } : { status: st };
-  const { error } = await sb.from('outbox').update(patch).in('id', ids.map(Number));
+  const { error } = await tbl('outbox').update(patch).in('id', ids.map(Number));
   if (error) return toast('Couldn’t save: ' + error.message);
   D.approvals.forEach(a => { if (ids.includes(a.id)) a.status = st; }); render(); }
 const stPill = st => ({ sent: pill('ok', 'Sent'), tested: pill('info', 'Test sent'), approved: pill('info', 'Approved'), released: pill('info', 'Releasing'),
@@ -100,6 +112,26 @@ function render() {
 }
 
 /* ================= MISSION CONTROL ================= */
+function practicePanel() {
+  if (!PRACTICE) return '';
+  const st = PR || { step: -1, steps: [] }, steps = st.steps || [];
+  if (st.step < 0) return `<div class="card pad practice-card"><h3>Practice run</h3><p class="s">Play out a whole Visitor Host week with dummy guests – registrations, welcomes, reminders, the meeting, thank-yous and follow-up calls. Every email goes only to you.</p><button class="btn primary lg" id="prstart">${ic('bolt')}Start practice</button></div>`;
+  return `<div class="card pad practice-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="margin:0">Practice week · step ${Math.min(st.step, steps.length)} of ${steps.length}</h3>
+    <div style="display:flex;gap:8px"><button class="btn" id="prreset">Start again</button>${st.step < steps.length ? `<button class="btn primary" id="prnext">${ic('arrow')}Next step</button>` : ''}</div></div>
+    ${st.said ? `<div class="practice-said">${esc(st.said)}</div>` : ''}
+    <ol class="practice-steps">${steps.map((t, i) => `<li class="${i < st.step ? 'done' : i === st.step ? 'now' : ''}">${i < st.step ? ic('check') : ''}${esc(t)}</li>`).join('')}</ol>
+    <p class="s" style="margin:8px 0 0">After each step, open <b>Approve &amp; release</b> to read, approve and release the emails it queued, then come back for the next step.</p></div>`;
+}
+function wirePractice() {
+  const run = async (action, btn) => { if (btn) btn.disabled = true;
+    const { data, error } = await sb.functions.invoke('practice', { body: { action } });
+    if (error || !data || !data.ok) { if (btn) btn.disabled = false; return toast('Practice step failed. Try again.'); }
+    PR = data; await loadState(); render(); toast(data.said || 'Done'); };
+  $('#prstart')?.addEventListener('click', e => run('reset', e.currentTarget));
+  $('#prreset')?.addEventListener('click', e => { openModal(`<h3>Start the practice week again?</h3><p class="s">This clears the dummy guests and practice emails. Real guests are never touched.</p><div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">Start again</button></div>`);
+    $('#mcancel').onclick = closeModal; $('#mgo').onclick = () => { closeModal(); run('reset'); }; });
+  $('#prnext')?.addEventListener('click', e => run('next', e.currentTarget));
+}
 function week() {
   const w = D.week, booked = w.filter(x => x.booked).length, p = pending().length, f = FU();
   const called = D.followups.filter(g => (f[g.name] || {}).called).length;
@@ -107,7 +139,7 @@ function week() {
   const pct = Math.round(checks.filter(Boolean).length / checks.length * 100), C = 2 * Math.PI * 26;
   const steps = [['Welcomes', 'Wed–Mon', 'done'], ['Follow-up calls', 'Thursday', called ? 'done' : 'now'], ['Booking cut-off', 'Mon COB', 'done'],
     ['Reminders + venue', 'Tue 12pm', p ? 'now' : 'done'], ['Print pack', 'Tue pm', ''], ['Meeting', 'Wed 6:45am', '']];
-  const wk = D.weekly, max = Math.max(...wk.map(x => x.visitors + x.subs)), bw = 700 / wk.length;
+  const wk = D.weekly, max = Math.max(1, ...wk.map(x => x.visitors + x.subs)), bw = 700 / wk.length;
   const bars = wk.map((x, i) => { const hv = x.visitors / max * 135, hs = x.subs / max * 135, X = i * bw + bw * .22, W = bw * .56;
     return `<g><rect x="${X}" y="${170 - hv - hs}" width="${W}" height="${hs}" rx="4" fill="#C9CCD1"/><rect x="${X}" y="${170 - hv}" width="${W}" height="${hv}" rx="4" fill="#CF2030"/>
     <text x="${X + W / 2}" y="${163 - hv - hs}" text-anchor="middle" font-size="20" font-weight="700" fill="#3C4048">${x.visitors + x.subs}</text>
@@ -115,7 +147,7 @@ function week() {
   const setup = setupSteps(), sdone = setup.filter(x => x.done).length;
   const tr = D.trend, diff = tr.this_week - tr.last_week;
   const A = D.attention.filter(a => !store.get('dismiss', {})[a.title]);
-  return `
+  return practicePanel() + `
   <div class="awards-m">${$('.awards').innerHTML}</div>
   ${sdone < setup.length ? `<div class="card setup"><div><div class="kicker">Getting started</div><b style="font-size:16px">${sdone} of ${setup.length} done</b></div>
     <ol>${setup.map(x => `<li class="${x.done ? 'done' : ''}" data-setup="${x.go}">${x.done ? ic('check') : ''}${esc(x.t)}</li>`).join('')}</ol>
@@ -131,7 +163,7 @@ function week() {
         ${p ? `<button class="btn primary lg" onclick="go('approvals')">Review &amp; release ${ic('arrow')}</button>` : ''}</div></div>
   </div>
   <div class="grid g4" style="margin-top:16px">
-    ${kpi('users', 'Registered', w.length, `${w.filter(x => x.type === 'Visitor').length} visitors · ${w.filter(x => x.type === 'Sub').length} subs <span class="trend ${diff < 0 ? 'down' : 'up'}">${diff < 0 ? '' : '+'}${diff} vs ${esc(tr.last_label.split(' ')[0])}</span>`)}
+    ${kpi('users', 'Registered', w.length, `${w.filter(x => x.type === 'Visitor').length} visitors · ${w.filter(x => x.type === 'Sub').length} subs <span class="trend ${diff < 0 ? 'down' : 'up'}">${diff < 0 ? '' : '+'}${diff} vs ${esc((tr.last_label || '').split(' ')[0])}</span>`)}
     ${kpi('check', 'Booked', `${booked}/${w.length}`, 'on TryBooking', booked / w.length)}
     ${kpi('send', 'Waiting for you', p, 'emails to release')}
     ${kpi('phone', 'Calls made', `${called}/${D.followups.length}`, 'this week’s follow-ups', called / D.followups.length)}
@@ -145,7 +177,7 @@ function week() {
   <div class="grid g2" style="margin-top:16px">
     <div class="card"><div class="sec-h pad" style="margin:0;padding-bottom:6px"><h2>Who’s registered</h2><span class="s">Click for their history</span></div>
       <div class="people">${w.map(x => `<div class="person" data-g="${esc(x.name)}">${avatar(x.name)}<div class="who" style="display:block"><b>${esc(x.name)}</b><span>${esc(x.company)} · invited by ${x.invited_by ? who(x.invited_by) : 'unknown'}</span></div>
-      <div class="tags">${pill(x.type === 'Sub' ? 'info plain' : 'plain', x.type)}${x.booked ? pill('ok', 'Booked') : pill('wait', 'Not booked')}${x.can_join ? pill('no', 'Can’t join') : ''}</div></div>`).join('')}</div></div>
+      <div class="tags">${pill(x.type === 'Sub' ? 'info plain' : 'plain', x.type)}${x.booked ? pill('ok', 'Booked') : pill('wait', 'Not booked')}${x.can_join === false ? pill('no', 'Can’t join') : ''}</div></div>`).join('')}</div></div>
     <div class="card chart"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0;font-size:17px;font-weight:800">Guests per meeting</h2>
       <div class="legend"><span><i style="background:#CF2030"></i>Visitors</span><span><i style="background:#C9CCD1"></i>Subs</span></div></div>
       <svg viewBox="0 0 700 200" role="img" aria-label="Guests per meeting, last ${wk.length} meetings">${bars}</svg>
@@ -157,6 +189,7 @@ function setupSteps() { const s = store.get('setup', {});
   return [{ t: 'Take the tour', go: 'tour', done: store.get('toured', false) }, { t: 'Read How this works', go: 'how', done: !!s.how },
     { t: 'Release your first email', go: 'approvals', done: !!s.released || D.approvals.some(a => ['sent', 'tested'].includes(a.status)) }, { t: 'Log your first call', go: 'followups', done: !!s.called || Object.keys(FU()).length > 0 }]; }
 function wireWeek() {
+  wirePractice();
   $$('[data-setup]').forEach(l => l.onclick = () => l.dataset.setup === 'tour' ? startTour() : go(l.dataset.setup));
   $('#hidesetup')?.addEventListener('click', () => { const s = store.get('setup', {}); s.how = true; store.set('setup', s); s.released = true; s.called = true; store.set('setup', s); store.set('toured', true); render(); });
   $$('[data-att-go]').forEach(b => b.onclick = () => b.dataset.attG ? go('guest/' + b.dataset.attG) : go(b.dataset.attGo));
@@ -222,9 +255,9 @@ function wireApprovals() {
       <div class="sending" id="sendbar" hidden><i></i></div><div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">${ic('send')}Yes, release</button></div>`);
     $('#mcancel').onclick = closeModal;
     $('#mgo').onclick = async () => { $('#mgo').disabled = true; $('#sendbar').hidden = false; requestAnimationFrame(() => $('#sendbar i').style.width = '100%');
-      const { error } = await sb.from('outbox').update({ status: 'released', released_by: ME, released_at: new Date().toISOString() }).in('id', list.map(x => Number(x.id))).eq('status', 'approved');
+      const { error } = await tbl('outbox').update({ status: 'released', released_by: ME, released_at: new Date().toISOString() }).in('id', list.map(x => Number(x.id))).eq('status', 'approved');
       if (error) { closeModal(); return toast('Couldn’t release: ' + error.message); }
-      const { data: r, error: e2 } = await sb.functions.invoke('send-outbox', { body: {} });
+      const { data: r, error: e2 } = await sb.functions.invoke('send-outbox', { body: { practice: PRACTICE } });
       closeModal(); await loadState(); render();
       if (e2 || !r) return toast('Released, but the sender didn’t answer. They’ll show as Releasing – try Release again later.');
       toast(r.note ? r.note : r.mode === 'test' ? `${r.sent} test email${r.sent === 1 ? '' : 's'} sent to ${D.send.test_to || 'the test inbox'}${r.failed ? `, ${r.failed} failed` : ''}.`
@@ -283,7 +316,7 @@ function wireFollowups() {
   const f = FU();
   const save = async name => { const g = D.followups.find(x => x.name === name) || D.guests.find(x => x.name === name); if (!g || !g.id) return toast('Couldn’t save: guest not found');
     const r = f[name]; r.by = ME;
-    const { error } = await sb.from('followups').upsert({ guest_id: g.id, list_date: D.meeting.date, called: !!r.called, interested: !!r.interested, not_interested: !!r.not,
+    const { error } = await tbl('followups').upsert({ guest_id: g.id, list_date: D.meeting.date, called: !!r.called, interested: !!r.interested, not_interested: !!r.not,
       left_message: !!r.left, note: r.note || null, by_coordinator: ME, updated_at: new Date().toISOString() }, { onConflict: 'guest_id,list_date' });
     if (error) toast('Couldn’t save to the database: ' + error.message); };
   $$('.out').forEach(b => b.onclick = () => { const r = f[b.dataset.n] = f[b.dataset.n] || {}; r[b.dataset.k] = !r[b.dataset.k];
@@ -357,6 +390,7 @@ function settings() {
     <div class="card set"><h3>People who can log in</h3>${people}${add}</div>
     <div class="card set"><h3>Connections</h3>${C('BNI Connect', true, 'Registrations and attendance')}${C('TryBooking', true, 'Bookings, drinks, dietaries')}
       ${C('Microsoft 365 · hello@', S.mode === 'live', S.mode === 'live' ? 'Sending emails to guests and members' : S.mode === 'test' ? `Test mode: emails go only to ${esc(S.test_to)}` : 'Sending switched off', S.mode === 'live' ? 'Live' : S.mode === 'test' ? 'Test mode' : 'Off')}</div>
+    <div class="card set"><h3>Practice run</h3><p class="s" style="margin-top:0">${PRACTICE ? 'You are in practice now.' : 'Role-play a full week with dummy guests. Emails go only to the test inbox. Real guests are never touched.'}</p>${PRACTICE ? '<a class="btn" href="./">Exit practice</a>' : '<a class="btn primary" href="./?practice=1">Open practice</a>'}</div>
     <div class="card set"><h3>Venue</h3><div>${esc(D.meeting.venue.join(', '))}</div><div class="s" style="margin-top:6px">Booking link ${esc(D.meeting.trybooking)} · venue order Tuesday 12pm</div></div>
     <div class="card set"><h3>Meeting dates</h3><div>Next meeting: <b>${esc(D.meeting.label)}</b></div><div class="s" style="margin-top:6px">No emails go out in break weeks.</div></div>
     <div class="card set" style="grid-column:1/-1"><h3>Email templates</h3><div class="chips">${['Welcome – visitor', 'Welcome – sub', 'Booking reminder', 'Day-before reminder', 'Invite back'].map(t => `<span class="chip">${t}</span>`).join('')}</div><p class="s">All emails send from hello@bnibusinessdevelopers.com.au, signed “Visitor Host Team”.</p></div>
@@ -366,20 +400,20 @@ function wireSettings() {
   $('#addc')?.addEventListener('submit', async e => { e.preventDefault();
     const name = $('#cname').value.trim(), email = $('#cemail').value.trim().toLowerCase(), role = $('#crole').value;
     if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Check the name and email.');
-    const { error } = await sb.from('coordinators').insert({ name, email, role, modules: ['visitors'] });
+    const { error } = await tbl('coordinators').insert({ name, email, role, modules: ['visitors'] });
     if (error) return toast(error.code === '23505' ? 'That email is already on the list.' : 'Couldn’t add: ' + error.message);
     await loadState(); render(); toast(`${name} added. They can sign in now.`); });
   $$('[data-rmc]').forEach(b => b.onclick = () => { const c = D.coordinators.find(x => x.email === b.dataset.rmc);
     openModal(`<h3>Remove ${esc(c.name)}?</h3><p class="s">They lose access straight away. You can add them back any time.</p><div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">Remove</button></div>`);
     $('#mcancel').onclick = closeModal;
-    $('#mgo').onclick = async () => { const { error } = await sb.from('coordinators').delete().eq('email', c.email); closeModal();
+    $('#mgo').onclick = async () => { const { error } = await tbl('coordinators').delete().eq('email', c.email); closeModal();
       if (error) return toast('Couldn’t remove: ' + error.message); await loadState(); render(); toast(`${c.name} removed.`); }; });
 }
 
 /* ================= JOURNEY LOG + GUEST PROFILE ================= */
 function logEvent(name, kind, title, detail = '') { const L = store.get('events', {}); const now = new Date(), p = n => String(n).padStart(2, '0');
   (L[name] = L[name] || []).push({ at: `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}T${p(now.getHours())}:${p(now.getMinutes())}`, kind, title, by: ME, detail, src: 'Portal' }); store.set('events', L);
-  const g = D.guests.find(x => x.name === name); if (g && g.id) sb.from('events').insert({ guest_id: g.id, kind, title, detail, by_who: ME, source: 'Portal' }).then(({ error }) => error && toast('Couldn’t save to the database: ' + error.message)); }
+  const g = D.guests.find(x => x.name === name); if (g && g.id) tbl('events').insert({ guest_id: g.id, kind, title, detail, by_who: ME, source: 'Portal' }).then(({ error }) => error && toast('Couldn’t save to the database: ' + error.message)); }
 const allEvents = n => [...(D.log[n] || []), ...(store.get('events', {})[n] || [])].sort((a, b) => b.at.localeCompare(a.at));
 const KIND = { visit: ['flag', 'Visits'], email: ['mail', 'Emails'], call: ['phone', 'Calls'], note: ['note', 'Notes'], alert: ['alert', 'Alerts'], reg: ['cal', 'Registrations'], list: ['list', 'Lists'] };
 const fmtDay = iso => new Date(iso.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -423,17 +457,17 @@ function wireProfile(name) {
   $('#bookbtn').onclick = async () => {
     const g = D.guests.find(x => x.name === name) || {}, w = D.week.find(x => x.name === name) || {}, email = g.email || w.email;
     if (!email) return toast('No email address for ' + name + ' – add it before inviting them back.');
-    const { data: nm } = await sb.from('meetings').select('meeting_date').gt('meeting_date', new Date().toISOString().slice(0, 10)).eq('is_break', false).order('meeting_date').limit(1).maybeSingle();
+    const { data: nm } = await tbl('meetings').select('meeting_date').gt('meeting_date', new Date().toISOString().slice(0, 10)).eq('is_break', false).order('meeting_date').limit(1).maybeSingle();
     if (!nm) return toast('No upcoming meeting is set up yet.');
     const md = nm.meeting_date, long = new Date(md + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' });
     const inv = g.inv && g.inv !== '—' ? g.inv : (w.invited_by || ''), invm = mem(inv), cc = invm && invm.email ? invm.email : '';
-    const { data: t } = await sb.from('templates').select('subject, body_html').eq('key', 'invite_back').single();
+    const { data: t } = await tbl('templates').select('subject, body_html').eq('key', 'invite_back').single();
     const fill = s => s.replaceAll('{{first}}', esc(name.split(' ')[0])).replaceAll('{{meeting_long}}', long).replaceAll('{{inviter_first}}', esc(inv ? inv.split(' ')[0] : 'us'));
     openModal(`<h3>Invite ${esc(name.split(' ')[0])} back to ${esc(long)}?</h3><p class="s">This adds an invite email to <b>Approve &amp; release</b>, to ${esc(email)}${cc ? ', CC ' + esc(inv) : ''}. Nothing is sent until it's approved and released.</p>
       <div class="acts"><button class="btn" id="mcancel">Cancel</button><button class="btn primary" id="mgo">${ic('cal')}Add to Approve &amp; release</button></div>`);
     $('#mcancel').onclick = closeModal;
     $('#mgo').onclick = async () => {
-      const { error } = await sb.from('outbox').insert({ template_key: 'invite_back', guest_id: g.id || null, meeting_date: md, to_email: email, cc: cc || null, subject: fill(t.subject), body_html: fill(t.body_html), status: 'waiting' });
+      const { error } = await tbl('outbox').insert({ template_key: 'invite_back', guest_id: g.id || null, meeting_date: md, to_email: email, cc: cc || null, subject: fill(t.subject), body_html: fill(t.body_html), status: 'waiting' });
       closeModal();
       if (error) return toast(/duplicate|unique/i.test(error.message) ? name + ' already has an invite waiting for ' + long + '.' : 'Couldn’t add it: ' + error.message);
       logEvent(name, 'email', 'Invite back to ' + long + ' added for approval', cc ? 'CC ' + inv : '');
