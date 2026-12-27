@@ -6,7 +6,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const ic = (n, cls = '') => `<svg class="${cls}"><use href="#i-${n}"/></svg>`;
 const store = { get: (k, d) => JSON.parse(localStorage.getItem('vhp2.' + k) || JSON.stringify(d)), set: (k, v) => localStorage.setItem('vhp2.' + k, JSON.stringify(v)) };
 const TITLES = { week: ['Week of 02/12', 'Mission control'], approvals: ['Nothing sends until you release it', 'Approve & release'], guests: ['Registration to membership', 'Guests'],
-  followups: ['Thursday call list', 'Follow-up calls'], roster: ['Block 02/12 – 16/12', 'Roster'], how: ['Start here', 'How this works'], settings: ['Chapter set-up', 'Settings'] };
+  followups: ['Thursday call list', 'Follow-up calls'], roster: ['Meeting-day duties', 'Roster'], how: ['Start here', 'How this works'], settings: ['Chapter set-up', 'Settings'] };
 let D, tab = decodeURIComponent(location.hash.slice(1)) || 'week', gStage = 'All', gView = store.get('gview', 'board'), gQ = '', sel = null;
 const AV = ['#CF2030', '#25272C', '#3E5C76', '#931522', '#5A5E66', '#17834A', '#A85F00'];
 const initials = n => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -20,7 +20,7 @@ const pill = (cls, t) => `<span class="pill ${cls}">${esc(t)}</span>`;
 const sb = supabase.createClient(HUB.url, HUB.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
 // PRACTICE (?practice=1): visitor tables come from the "practice" schema (dummy guests); emails go only to the test inbox.
 const PRACTICE = new URLSearchParams(location.search).has('practice');
-const PT = new Set(['meetings', 'guests', 'registrations', 'followups', 'events', 'outbox']);
+const PT = new Set(['meetings', 'guests', 'registrations', 'followups', 'events', 'outbox', 'roster', 'roster_spares']);
 const tbl = n => PRACTICE && PT.has(n) ? sb.schema('practice').from(n) : sb.from(n);
 let PR = null; // practice status { step, steps, said }
 let ME = '';
@@ -56,6 +56,7 @@ async function loadState() {
   const paths = Object.values(data.members).map(x => x.photo).filter(Boolean);
   if (paths.length) { const { data: urls } = await sb.storage.from('member-photos').createSignedUrls(paths, 3600);
     const U = Object.fromEntries((urls || []).filter(u => u.signedUrl).map(u => [u.path, u.signedUrl])); Object.values(data.members).forEach(x => x.photo = U[x.photo] || ''); }
+  data.roster3 = await loadRoster();
   data.links = (await sb.from('site_links').select('key, label, url').order('key')).data || [];
   if (PRACTICE) data.send = { mode: 'test', test_to: (data.send || {}).test_to || '' };
   const cd = D && D._cd; D = data; if (cd) D._cd = cd; else { D._cd = { d: 0, h: 0, m: 0 }; } return true;
@@ -343,24 +344,57 @@ function wireFollowups() {
 }
 
 /* ================= ROSTER ================= */
+const melISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Melbourne' });
+async function loadRoster() {
+  const [{ data: ro }, { data: ri }, { data: sp }] = await Promise.all([
+    tbl('roster').select('meeting_date, role, member_name, status, covering_for').order('meeting_date', { ascending: false }).limit(400),
+    sb.from('roles_info').select('role, sort, time, icon, what, slots').order('sort'),
+    tbl('roster_spares').select('meeting_date, position, member_name').order('position')]);
+  const all = [...new Set((ro || []).map(r => r.meeting_date))].sort(), up = all.filter(d => d >= melISO());
+  return { rows: ro || [], roles: ri || [], spares: sp || [], weeks: up.length ? up.slice(0, 3) : all.slice(-3), upcoming: up.length > 0 };
+}
 let rWeek = null;
 function roster() {
-  const R2 = D.roster2; rWeek = rWeek || R2.weeks[0];
-  const ppl = r => r.people || r.weekly[rWeek] || [];
-  const all = [...new Set(R2.roles.flatMap(ppl))];
-  const card = n => { const m = mem(n) || {}; return `<div class="pp ${['Andrew Ottewill', 'Jose Chavez'].includes(n) ? 'vh' : ''}">${avatar(n)}<div><b>${esc(n)}</b><span>${esc(m.specialty || (['Andrew Ottewill', 'Jose Chavez'].includes(n) ? 'Visitor Host team' : 'Member'))}</span></div></div>`; };
+  const R3 = D.roster3 || { rows: [], roles: [], spares: [], weeks: [] };
+  if (!R3.weeks.length) return `<div class="card pad empty"><h3>No roster yet</h3><p class="s">Once the next block is entered, everyone on duty gets a reminder on the Friday before each meeting.</p></div>`;
+  if (!R3.weeks.includes(rWeek)) rWeek = R3.weeks[0];
+  const wk = R3.rows.filter(r => r.meeting_date === rWeek), live = rWeek >= melISO();
+  const on = wk.filter(r => r.status === 'on'), roles = R3.roles.filter(r => wk.some(x => x.role === r.role));
+  const spares = R3.spares.filter(x => x.meeting_date === rWeek);
   const wl = d => new Date(d + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'short', day: '2-digit', month: '2-digit' });
+  const chip = r => { const m = mem(r.member_name) || {}, cant = r.status === 'cant';
+    return `<button class="pp rp ${cant ? 'cant' : ''}" ${live && !cant ? `data-rp="${esc(r.role)}|${esc(r.member_name)}"` : 'disabled'} title="${live && !cant ? 'Click if they can’t do it' : ''}">${avatar(r.member_name)}<div><b>${esc(r.member_name)}</b>
+      <span>${cant ? 'Can’t make it' : r.covering_for ? 'Covering for ' + esc(r.covering_for.split(' ')[0]) : esc(m.specialty || 'Member')}</span></div></button>`; };
   return `
-  <div class="card rhead"><div><div class="kicker">Meeting-day team · block ${esc(R2.block)}</div><h3>${all.length} people on for ${esc(wl(rWeek))}</h3>
-    <div class="stack">${all.slice(0, 12).map(n => avatar(n)).join('')}${all.length > 12 ? `<div class="more">+${all.length - 12}</div>` : ''}</div></div>
-    <div class="wk" role="tablist">${R2.weeks.map(w => `<button class="${w === rWeek ? 'on' : ''}" data-wk="${w}">${esc(wl(w))}</button>`).join('')}</div></div>
-  <div class="rtl">${R2.roles.map(r => `<div class="rtime"><b>${esc(r.time)}</b></div><div class="rcol"><div class="card rcard"><div class="ric">${ic(r.icon)}</div>
-    <div><h4>${esc(r.role)}${r.weekly ? ' <span class="pill wait plain" style="margin-left:6px">changes weekly</span>' : ''}</h4><div class="what">${esc(r.what)}</div><div class="ppl">${ppl(r).map(card).join('')}</div></div></div></div>`).join('')}</div>
-  <div class="card fillrow">${ic('swap')}<div style="flex:1;min-width:200px"><b>Fill-ins for ${esc(wl(rWeek))}</b><div class="s">If someone can’t make it, they organise a replacement – these people are first to ask.</div></div>
-    <div class="ppl">${(R2.fill_in[rWeek] || []).map(card).join('')}</div></div>
-  <div class="card pad" style="margin-top:16px;display:flex;gap:12px;align-items:center">${ic('bolt')}<div><b>Reminders are automatic.</b> <span class="s">Everyone rostered gets a reminder on Tuesday at 11am once you release it.</span></div></div>`;
+  <div class="card rhead"><div><div class="kicker">Meeting-day team</div><h3>${on.length} people on for ${esc(wl(rWeek))}</h3>
+    <div class="stack">${on.slice(0, 12).map(r => avatar(r.member_name)).join('')}${on.length > 12 ? `<div class="more">+${on.length - 12}</div>` : ''}</div></div>
+    <div class="wk" role="tablist">${R3.weeks.map(w => `<button class="${w === rWeek ? 'on' : ''}" data-wk="${w}">${esc(wl(w))}</button>`).join('')}</div></div>
+  ${live ? '<p class="s" style="margin:4px 2px 14px">Someone can’t make it? Click their name and choose <b>Can’t do it</b> – the next fill-in is put on and both get an email (through Approve &amp; release).</p>' : '<p class="s" style="margin:4px 2px 14px">This block has passed. Swaps are available for upcoming meetings.</p>'}
+  <div class="rtl">${roles.map(r => `<div class="rtime"><b>${esc(r.time)}</b></div><div class="rcol"><div class="card rcard"><div class="ric">${ic(r.icon)}</div>
+    <div><h4>${esc(r.role)}${r.role === 'Front desk visitor host' ? ' <span class="pill ok plain" style="margin-left:6px">new for 2027</span>' : ''}</h4><div class="what">${esc(r.what)}</div>
+    <div class="ppl">${wk.filter(x => x.role === r.role).sort((a, b) => (a.status === 'cant') - (b.status === 'cant')).map(chip).join('')}</div></div></div></div>`).join('')}</div>
+  <div class="card fillrow">${ic('swap')}<div style="flex:1;min-width:200px"><b>Fill-in list for ${esc(wl(rWeek))}</b><div class="s">Next in line when someone can’t make it, in this order.</div></div>
+    <div class="ppl">${spares.length ? spares.map((x, i) => `<div class="pp">${avatar(x.member_name)}<div><b>${i + 1}. ${esc(x.member_name)}</b><span>${i ? 'then' : 'next up'}</span></div></div>`).join('') : '<span class="s">No fill-ins left for this week – use Swap to pick someone.</span>'}</div></div>
+  <div class="card pad" style="margin-top:16px;display:flex;gap:12px;align-items:center">${ic('bolt')}<div><b>Duty reminders go out the Friday before.</b> <span class="s">Everyone on duty gets an email with their role, arrival time and what to do, once you release it in Approve &amp; release. If they reply that they can’t make it, choose Can’t do it on their name here.</span></div></div>`;
 }
-function wireRoster() { $$('[data-wk]').forEach(b => b.onclick = () => { rWeek = b.dataset.wk; render(); }); }
+function wireRoster() { $$('[data-wk]').forEach(b => b.onclick = () => { rWeek = b.dataset.wk; render(); });
+  $$('[data-rp]').forEach(b => b.onclick = () => {
+    const [role, who] = b.dataset.rp.split('|'), R3 = D.roster3, busy = new Set(R3.rows.filter(r => r.meeting_date === rWeek).map(r => r.member_name));
+    const next = R3.spares.find(x => x.meeting_date === rWeek && !busy.has(x.member_name));
+    const free = Object.keys(D.members).filter(n => !busy.has(n)).sort();
+    openModal(`<h3>${esc(who)} – ${esc(role)}</h3><p class="s">Wednesday ${esc(new Date(rWeek + 'T12:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'long' }))}</p>
+      <div style="display:grid;gap:10px;margin:14px 0">
+        <button class="btn primary" id="rcant" ${next ? '' : 'disabled'}>Can’t do it – ask ${next ? esc(next.member_name) : 'next in line'}</button>
+        <div style="display:flex;gap:8px"><select class="inp" id="rpick" style="flex:1"><option value="">Swap with someone else…</option>${free.map(n => `<option>${esc(n)}</option>`).join('')}</select><button class="btn" id="rswap">Swap</button></div></div>
+      <p class="s">Both get an email in Approve &amp; release: a thank-you to ${esc(who.split(' ')[0])} naming who’s covering, and the duty details to the new person.</p>
+      <div class="acts"><button class="btn" id="mcancel">Cancel</button></div>`);
+    $('#mcancel').onclick = closeModal;
+    const go = async rep => { const { data, error } = await (PRACTICE ? sb.schema('practice') : sb).rpc('roster_cant', { p_meeting: rWeek, p_role: role, p_member: who, p_replacement: rep || null, p_by: ME });
+      if (error || !data?.ok) return toast(error ? 'Couldn’t swap: ' + error.message : data.reason); closeModal();
+      await loadState(); render(); toast(`${data.replacement} is now on ${role}. Two emails wait in Approve & release.`); };
+    $('#rcant').onclick = () => go(null); $('#rswap').onclick = () => { const v = $('#rpick').value; if (!v) return toast('Pick who’s swapping in'); go(v); };
+  });
+}
 
 /* ================= HOW THIS WORKS ================= */
 function how() { const st = store.get('setup', {}); if (!st.how) { st.how = true; store.set('setup', st); }

@@ -139,6 +139,13 @@ try {
     if (queue.length) await write('outbox?on_conflict=template_key,to_email,meeting_date', queue, 'resolution=ignore-duplicates,return=minimal');
     sum.push(`${queue.length} emails queued for approval (none sent)` + (DRY ? ": " + JSON.stringify(queue.reduce((a, q) => (a[q.template_key] = (a[q.template_key] || 0) + 1, a), {})) + ", with CC: " + queue.filter(q => q.cc).length : ""));
     if (DRY && process.env.SHOW_ONE && queue[0]) fs.writeFileSync(process.env.SHOW_ONE, queue[0].subject + "\n\n" + queue[0].body_html);
+    // Duty reminders: from the Friday before (d<=5), everyone on the roster for the next meeting, once each (Jose 27/12)
+    if (d >= 1 && d <= 5) {
+      const ro = await db(`roster?select=member_name&status=eq.on&meeting_date=eq.${next.meeting_date}`);
+      if (!ro.length) sum.push(`duty reminders: NO ROSTER entered for ${next.meeting_date}`);
+      else if (DRY) sum.push(`duty reminders: ${ro.length} people on the roster (dry run, none queued)`);
+      else sum.push(`duty reminders: ${await db("rpc/queue_duty_reminders", { method: "POST", body: JSON.stringify({ p_meeting: next.meeting_date }) })} queued`);
+    }
   }
   run.ok = true;
 } catch (e) { run.ok = false; sum.push('FAILED: ' + String(e.message || e).split('\n')[0].slice(0, 200)); }

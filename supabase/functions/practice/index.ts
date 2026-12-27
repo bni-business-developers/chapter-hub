@@ -9,8 +9,8 @@ const reply = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status:
 
 export const STEPS = [
   "Wed 5pm · BNI Connect sync – new registrations, welcomes queued",
-  "Fri 9am · TryBooking check – booking reminders queued",
-  "Mon 9am · TryBooking check – last-call reminders queued",
+  "Fri 9am · TryBooking check + duty reminders to everyone on the roster",
+  "Mon 9am · TryBooking last call + a rostered member replies they can't make it",
   "Tue 9am · Day-before reminders queued",
   "Tue 5pm · BNI Connect sync – a late registration",
   "Wed 9am · Attendance from BNI Connect – thank-yous and “we missed you” queued",
@@ -51,6 +51,13 @@ Deno.serve(async (req) => {
       await db.from("meetings").delete().gte("meeting_date", "1900-01-01").throwOnError(); // meetings has no id column
       let d = addDays(melToday(), 7); while (new Date(d + "T12:00:00Z").getUTCDay() !== 3) d = addDays(d, 1);
       await db.from("meetings").insert([{ meeting_date: d, venue: "The Mitcham Hotel", notes: "PRACTICE step:0" }, { meeting_date: addDays(d, 7), venue: "The Mitcham Hotel", notes: "PRACTICE next week" }]).throwOnError();
+      // practice roster from real member names (emails still only go to the tester)
+      const { data: ri } = await admin.from("roles_info").select("role, slots").not("slots", "is", null).lt("sort", 50).order("sort");
+      const { data: ms } = await admin.from("members").select("name").eq("active", true).not("email", "is", null).order("name");
+      const pool = (ms || []).map((x) => x.name); let k = 0; const rows: any[] = [];
+      for (const r of ri || []) for (let i = 0; i < r.slots; i++) rows.push({ meeting_date: d, role: r.role, member_name: pool[k++] });
+      await db.from("roster").insert(rows).throwOnError();
+      await db.from("roster_spares").insert(pool.slice(k, k + 4).map((member_name, i) => ({ meeting_date: d, position: i + 1, member_name }))).throwOnError();
       return reply({ ok: true, step: 0, steps: STEPS, meeting: d, said: `Practice reset. Pretend meeting: Wednesday ${longDate(d)}. Press "Next step" to start the week.` });
     }
     const m = await meeting();
@@ -103,6 +110,12 @@ Deno.serve(async (req) => {
       const unbooked = rs.filter((r) => !r.booked);
       const q = await queue(n === 2 ? "booking_reminder" : "booking_last_call", unbooked, () => ({ cutoff: "COB Monday" }));
       said = `${BOOKS[n].join(" and ")} booked and paid on TryBooking (subs with code SUB-BusDev). ${q} ${n === 2 ? "booking reminder" : "last-call reminder"}${q === 1 ? "" : "s"} queued for the people still not booked.`;
+      if (n === 2) { const { data: dq } = await db.rpc("queue_duty_reminders", { p_meeting: md }).throwOnError();
+        said += ` ${dq} duty reminders queued for everyone on the roster (the front desk team's explains the new role).`; }
+      if (n === 3) { const { data: fd } = await db.from("roster").select("member_name").eq("meeting_date", md).eq("role", "Front desk visitor host").eq("status", "on").order("member_name").limit(1);
+        const who = fd?.[0]?.member_name;
+        if (who) { const { data: sw } = await db.rpc("roster_cant", { p_meeting: md, p_role: "Front desk visitor host", p_member: who, p_by: "Inbox check (practice)" }).throwOnError();
+          said += sw?.ok ? ` ${who} replied that they can't make it, so the system put ${sw.replacement} (next on the fill-in list) on front desk and queued two emails: thanks to ${who.split(" ")[0]}, and a cover request to ${sw.replacement.split(" ")[0]}. Open Roster to see the swap – you can also click anyone there and choose Can't do it.` : ` (Swap didn't run: ${sw?.reason})`; } }
     }
     if (n === 4) {
       const booked = (await regs()).filter((r) => r.booked);
